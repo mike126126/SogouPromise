@@ -2,7 +2,7 @@ package main
 import("flag";"fmt";"os")
 func main(){
  if len(os.Args)==2&&os.Args[1]=="--schema-version"{fmt.Println(databaseSchemaVersion);return}
- if len(os.Args)==2&&os.Args[1]=="--version"{fmt.Println("SogouPromise Server 0.14.11-dev (summary V5 resilient recovery)");return}
+ if len(os.Args)==2&&os.Args[1]=="--version"{fmt.Println("SogouPromise Server 0.14.11 (summary V5 resilient recovery)");return}
  admission:=flag.String("real-sample-admission","","explicit single-pair admission file; otherwise synthetic-only")
  realVerify:=flag.String("real-sample-verify","","verify admitted sample in existing fixed SQLite")
  syncPermitPath:=flag.String("sync-preview-permit","","private two-sample admission ledger")

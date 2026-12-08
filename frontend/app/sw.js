@@ -1,6 +1,6 @@
 'use strict';
 // Only the static application shell is cached. Recordings and private data remain on the self-hosted server.
-const VERSION='sogou-promise-shell-v4.3.10-summary-v5';
+const VERSION='sogou-promise-shell-v4.3.11-release-0.14.11';
 const STATIC=['index.html','style.css','app.js','integration.js','providers.js','providers.css','pwa.js','manifest.webmanifest','logo.webp','device-e1.webp','icon-192.png','icon-512.png','icon-180.png','icon-maskable.png','icon-app-192.png','icon-app-512.png','icon-app-maskable.png'];
 const root=self.registration.scope;
 const urls=STATIC.map(p=>new URL(p,root).href);

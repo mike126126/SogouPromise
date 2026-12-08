@@ -55,7 +55,7 @@ file:'<path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/>'
 function icon(name, cls=''){return '<svg class="icon '+cls+'" viewBox="0 0 24 24" aria-hidden="true">'+(icons[name]||icons.wave)+'</svg>'}
 const esc=s=>String(s).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
 let records=[];
-const PWA=window.PromisePWA; const VERSION='0.14.11-dev';
+const PWA=window.PromisePWA; const VERSION='0.14.11';
 let state={page:'library',filter:'all',search:'',sort:'new',selection:null,mobileDetail:false,playing:false,seconds:0,speed:1,menu:false,bound:false,autoSync:true,activePlayback:false,detailTab:'summary',speakerFilter:''};
 let audio=new Audio(), currentAudioId=null, toastTimer=null, sortMenu=null, mobileListScroll=0;
 const app=document.querySelector('#app'), dialog=document.querySelector('#dialog');

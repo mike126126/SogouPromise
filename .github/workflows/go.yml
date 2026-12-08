@@ -147,3 +147,84 @@ jobs:
           path: server-dist/
           if-no-files-found: error
           retention-days: 14
+
+  first_release:
+    name: Promote verified 0.14.11 first release
+    needs: go
+    if: github.repository == 'mike126126/SogouPromise' && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == 'dcb8dbbcb5b8fc7343dc2b7c5d8637c3d04944e3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.run_id }}
+      SOURCE_SHA: ${{ github.sha }}
+      RELEASE_ID: '473959786'
+      TAG: v0.14.11
+      ARTIFACT_NAME: SogouPromise-0.14.11-private-release-candidate
+    steps:
+      - name: Verify existing unpublished draft, build provenance and package checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/releases/$RELEASE_ID" | jq -e --arg tag "$TAG" '.draft == true and .tag_name == $tag' >/dev/null
+          test -z "$(gh api "repos/$REPO/git/matching-refs/tags/$TAG" --jq '.[] | select(.ref == "refs/tags/v0.14.11") | .ref')"
+          gh api "repos/$REPO/actions/runs/$RUN_ID/artifacts" | jq -e --arg n "$ARTIFACT_NAME" --arg sha "$SOURCE_SHA" '[.artifacts[] | select(.name == $n and .expired == false and .workflow_run.head_sha == $sha)] | length == 1' >/dev/null
+          dest="$RUNNER_TEMP/sogoupromise-release"
+          mkdir "$dest"
+          gh run download "$RUN_ID" --repo "$REPO" --name "$ARTIFACT_NAME" --dir "$dest"
+          cd "$dest"
+          printf '%s\n' CHANGELOG.md LICENSE SHA256SUMS SogouPromise-E1-install.zip SogouPromise-linux-amd64 SogouPromise-linux-arm64 THIRD_PARTY_LICENSES.zip THIRD_PARTY_NOTICES.md | LC_ALL=C sort > "$RUNNER_TEMP/expected-assets"
+          find . -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort > "$RUNNER_TEMP/actual-assets"
+          diff -u "$RUNNER_TEMP/expected-assets" "$RUNNER_TEMP/actual-assets"
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" -eq 8
+          sha256sum -c SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 7
+      - name: Refresh draft release notes, target, and verified attachments
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/release-notes.md" <<'NOTES'
+          # 搜狗之约 · SogouPromise v0.14.11
+
+          **首次公开发行。让承诺不因停服而终止。** 本项目为独立个人公益项目，非商业免费使用、源码公开、自托管，与搜狗、腾讯无隶属或授权关系。
+
+          ### 首发功能
+          - 搜狗 E1：保留原厂录音能力，独立 Agent、绑定、自动同步、MP3 优先及可选 WAV 补传。
+          - 自托管 Go 服务端、SQLite WAL、可选本地或私有对象存储、主副存储、跨平台 PWA。
+          - 录音导入、全文检索、语音识别、智能校对、智能标题、多模板总结及 V5 断点恢复。
+          - E1 主机端安装工具支持 Linux、macOS 和 Windows（真实 Windows USB 驱动及不同固件仍需用户验证）。
+
+          ### 下载与安装
+          - `SogouPromise-linux-amd64`：Linux x86-64 服务器。
+          - `SogouPromise-linux-arm64`：Linux ARM64 服务器。
+          - `SogouPromise-E1-install.zip`：E1 安装及维护工具，包含项目自行编译的设备端程序，不包含原厂固件或完整原厂可执行文件。
+          - `SHA256SUMS`：发行附件 SHA256 校验；授权协议、更新日志和第三方许可证一并提供。
+
+          **安装前请备份所有录音和重要数据，务必阅读适用设备、固件及操作条件。** 参阅 [项目说明](https://github.com/mike126126/SogouPromise)、[服务端安装教程](https://github.com/mike126126/SogouPromise/blob/main/docs/web-install.md)、[E1 安装教程](https://github.com/mike126126/SogouPromise/blob/main/docs/device-maintenance-c3.md) 与 [APP 安装教程](https://github.com/mike126126/SogouPromise/blob/main/docs/app-install.md)。
+
+          本版本基于已获维护者实际使用认可的 0.14.11 候选；正式服务器及 PWA 版本为 `0.14.11`，数据库 Schema 12 及设备协议保持不变。自动化及部分实机测试并不代表所有设备、固件或第三方云服务均适用。E2、USB 内录及音乐播放器研究不纳入首发。
+
+          项目采用非商业源码公开授权，不属于允许商业使用的标准 OSI 开源许可证。详细条件见 [LICENSE](https://github.com/mike126126/SogouPromise/blob/main/LICENSE)。
+          NOTES
+          printf '\n发行源码提交：`%s`；构建任务：`%s`。\n' "$SOURCE_SHA" "$RUN_ID" >> "$RUNNER_TEMP/release-notes.md"
+          jq -n --arg target "$SOURCE_SHA" --rawfile body "$RUNNER_TEMP/release-notes.md" '{target_commitish:$target, name:"搜狗之约 SogouPromise v0.14.11 · 首次公开发行",body:$body,draft:true,prerelease:false}' | gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" --input - --jq '{id,draft,target_commitish}'
+          dir="$RUNNER_TEMP/sogoupromise-release"
+          gh release upload "$TAG" --repo "$REPO" --clobber "$dir/CHANGELOG.md" "$dir/LICENSE" "$dir/SHA256SUMS" "$dir/SogouPromise-E1-install.zip" "$dir/SogouPromise-linux-amd64" "$dir/SogouPromise-linux-arm64" "$dir/THIRD_PARTY_LICENSES.zip" "$dir/THIRD_PARTY_NOTICES.md"
+          assets=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets")
+          jq -e 'length == 8' <<< "$assets" >/dev/null
+          for file in "$dir"/*; do
+            name=$(basename "$file"); digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"; size=$(stat -c%s "$file")
+            jq -e --arg name "$name" --arg digest "$digest" --argjson size "$size" '[.[] | select(.name == $name and .digest == $digest and .size == $size and .state == "uploaded")] | length == 1' <<< "$assets" >/dev/null
+          done
+      - name: Publish only the verified first release
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/releases/$RELEASE_ID" | jq -e --arg sha "$SOURCE_SHA" --arg tag "$TAG" '.draft == true and .target_commitish == $sha and .tag_name == $tag and (.assets|length) == 8' >/dev/null
+          gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" -F draft=false -F prerelease=false --jq '{id,draft,prerelease,tag_name,target_commitish,html_url}'
+          test "$(gh api "repos/$REPO/commits/$TAG" --jq .sha)" = "$SOURCE_SHA"
+          gh api "repos/$REPO/releases/$RELEASE_ID" | jq -e '.draft == false and .prerelease == false and (.assets|length) == 8' >/dev/null
