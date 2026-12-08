@@ -1,0 +1,18 @@
+name: Release history screening
+on:
+  push:
+    branches: [main, release/0.14.11-preflight]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  screen:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Screen reachable history without logging secret values
+        run: python3 -B scripts/release_audit.py

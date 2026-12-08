@@ -1,0 +1,31 @@
+name: 设备兼容性反馈
+description: 记录 E1 设备和宿主机安装测试结果
+title: "[兼容性] "
+body:
+  - type: input
+    id: model
+    attributes:
+      label: 设备型号、原厂固件版本
+      description: 不要提供 SN 或 MAC。
+    validations:
+      required: true
+  - type: input
+    id: host
+    attributes:
+      label: 电脑系统、Python、ADB 和安装包版本
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 安装前只读检查与实际结果
+      description: 不要为了测试而绕过兼容校验，不要在录音期间安装。
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 已脱敏且未附原厂固件、完整 OEM 文件或个人数据。
+          required: true

@@ -1,0 +1,33 @@
+name: E1 installer host compatibility
+on:
+  push:
+    branches: [main, develop/round3, release/0.14.11-preflight]
+    paths: ['device/installer/**', 'device/ui/**', 'device/boot/**', '.gitattributes', '.github/workflows/e1-installer-host.yml']
+  pull_request:
+    paths: ['device/installer/**', 'device/ui/**', 'device/boot/**', '.gitattributes', '.github/workflows/e1-installer-host.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    name: E1 installer on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Check host compatibility with synthetic device data
+        env:
+          PYTHONUTF8: '0'
+        run: python -B device/installer/host_test.py
+      - name: Check installer CLI
+        run: python device/installer/maintain_e1.py --help
+      - name: Verify Unix device transaction regression
+        if: runner.os == 'Linux'
+        run: python -B device/installer/maintenance_test.py

@@ -1,0 +1,6 @@
+# E1 runtime checksums and its BusyBox scripts must use the original LF bytes
+# even when a Windows Git checkout enables core.autocrlf.
+device/boot/*.sh text eol=lf
+device/installer/*.sh text eol=lf
+device/ui/components/*.qml text eol=lf
+device/ui/patches/*.json text eol=lf

@@ -1,0 +1,34 @@
+[Unit]
+Description=SogouPromise self-hosted recording service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sogoupromise
+Group=sogoupromise
+UMask=0077
+EnvironmentFile=/etc/sogoupromise/runtime.env
+EnvironmentFile=/etc/sogoupromise/providers.env
+ExecStart=/opt/sogoupromise/current/sogoupromise --serve --data-dir /var/lib/sogoupromise --origin ${SOGOU_ORIGIN} --listen ${SOGOU_LISTEN} --behind-proxy
+WorkingDirectory=/var/lib/sogoupromise
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=90s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/sogoupromise
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

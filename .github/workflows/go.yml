@@ -1,0 +1,149 @@
+name: Go backend and agent checks
+on:
+  push:
+    branches: [main, develop/backend, develop/pwa, develop/integration, develop/round3, release/0.14.11-preflight]
+    paths: ['server/**', 'device/agent/**', 'device/ui/**', 'device/timehelper/**', 'device/boot/**', 'device/installer/**', 'frontend/**', 'deploy/**', 'scripts/build-server.sh', 'scripts/pwa-browser-*', 'scripts/pwa-round3-*', 'scripts/pwa-sync-policy-*', 'scripts/test.sh', '.github/workflows/go.yml']
+  pull_request:
+    paths: ['server/**', 'device/agent/**', 'device/ui/**', 'device/timehelper/**', 'device/boot/**', 'device/installer/**', 'frontend/**', 'deploy/**', 'scripts/build-server.sh', 'scripts/pwa-browser-*', 'scripts/pwa-round3-*', 'scripts/pwa-sync-policy-*', 'scripts/test.sh', '.github/workflows/go.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache: true
+          cache-dependency-path: |
+            server/go.sum
+            device/agent/go.sum
+      - name: Verify audio decoder availability
+        run: |
+          command -v ffmpeg && command -v ffprobe || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+      - name: Verify locked dependencies
+        run: |
+          (cd server && go mod verify)
+          (cd device/agent && go mod verify)
+      - name: Verify new files' Go formatting
+        run: |
+          formatted=$(gofmt -l server/library.go server/library_status.go server/production.go server/production_test.go device/agent/production_client_test.go)
+          test -z "$formatted" || { printf '%s\n' "$formatted"; exit 1; }
+      - name: Vet and test
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+        run: |
+          (cd server && go vet ./... && go test -count=1 ./...)
+          (cd device/agent && go vet ./... && go test -count=1 ./...)
+          # Reproduce macOS /var -> /private/var temporary-path aliases on Linux.
+          (d=$(mktemp -d); trap 'rm -rf "$d"' EXIT; mkdir "$d/real"; ln -s "$d/real" "$d/alias"; cd device/agent && TMPDIR="$d/alias" go test -run '^TestLibraryObserverConservativePresence$' -count=1 ./...)
+          go test ./device/timehelper/main.go ./device/timehelper/main_test.go
+          python3 device/boot_mock_test.py
+          python3 -B device/installer/maintenance_test.py
+          python3 -B deploy/manage_test.py
+          bash -n scripts/build-server.sh
+          diff -qr frontend/app server/pwa_app
+          node --check frontend/app/app.js
+          node --check frontend/app/integration.js
+          node --check frontend/app/pwa.js
+          node --check frontend/app/sw.js
+          node --check frontend/app/setup.js
+          node --check frontend/app/providers.js
+          node scripts/pwa-round3-summary-test.cjs
+          node scripts/pwa-sync-policy-test.cjs
+          bash scripts/pwa-browser-smoke.sh
+          (cd server && test "$(go run . --schema-version)" = 12)
+          for file in device/installer/*.sh; do bash -n "$file"; done
+          for file in device/boot/*.sh; do sh -n "$file"; done
+      - name: Build candidate Linux binaries
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/integration' || github.ref == 'refs/heads/develop/round3' || github.ref == 'refs/heads/release/0.14.11-preflight'
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+          GOOS: linux
+        run: |
+          mkdir -p dist
+          (cd server && GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/SogouPromise-linux-amd64 .)
+          (cd server && GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/SogouPromise-linux-arm64 .)
+          (cd device/agent && GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../../dist/SogouPromise-e1-agent-linux-arm64 .)
+          GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o dist/SogouPromise-e1-time-helper-linux-arm64 device/timehelper/main.go
+          cp device/installer/upgrade-agent.sh dist/upgrade-agent.sh
+          git archive --format=zip --output=dist/E1-feedback-ui-upgrade-source.zip HEAD device docs/feedback-storage-upgrade.md
+          # Verify the actual distributable contains the exact embedded public CA bundle.
+          unzip -p dist/E1-feedback-ui-upgrade-source.zip device/agent/public_roots.pem | cmp - device/agent/public_roots.pem
+          pkg=$(mktemp -d)
+          git archive HEAD device docs/feedback-round3.md docs/next-e1-upgrade.md docs/round3-candidate.md docs/device-maintenance-c3.md | tar -x -C "$pkg"
+          mkdir -p "$pkg/device/prebuilt"
+          cp dist/SogouPromise-e1-agent-linux-arm64 "$pkg/device/prebuilt/e1-agent"
+          cp dist/SogouPromise-e1-time-helper-linux-arm64 "$pkg/device/prebuilt/e1-time-helper"
+          (cd "$pkg/device/prebuilt" && sha256sum e1-agent e1-time-helper > SHA256SUMS)
+          (cd "$pkg" && zip -q -r "$GITHUB_WORKSPACE/dist/E1-feedback-round3.zip" device docs)
+          check=$(mktemp -d)
+          unzip -q dist/E1-feedback-round3.zip -d "$check"
+          (cd "$check/device/prebuilt" && sha256sum -c SHA256SUMS)
+          cmp "$check/device/agent/public_roots.pem" device/agent/public_roots.pem
+          python3 "$check/device/installer/maintain_e1.py" --help
+          (cd dist && sha256sum SogouPromise-linux-* SogouPromise-e1-*-linux-arm64 upgrade-agent.sh E1-feedback-*.zip > SHA256SUMS)
+          dist/SogouPromise-linux-amd64 --version
+          test "$(dist/SogouPromise-linux-amd64 --schema-version)" = 12
+      - name: Assemble private first-release candidate
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.14.11-preflight'
+        env:
+          GOTOOLCHAIN: local
+          GOFLAGS: -mod=readonly
+        run: |
+          mkdir -p release-dist
+          licenses=$(mktemp -d)
+          python3 scripts/collect_release_licenses.py "$licenses/third-party-licenses"
+          (cd "$licenses" && zip -q -r "$GITHUB_WORKSPACE/release-dist/THIRD_PARTY_LICENSES.zip" third-party-licenses)
+          cp dist/SogouPromise-linux-{amd64,arm64} LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md release-dist/
+          pkg=$(mktemp -d)
+          git archive HEAD device docs/device-maintenance-c3.md LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md | tar -x -C "$pkg"
+          mkdir -p "$pkg/device/prebuilt"
+          cp dist/SogouPromise-e1-agent-linux-arm64 "$pkg/device/prebuilt/e1-agent"
+          cp dist/SogouPromise-e1-time-helper-linux-arm64 "$pkg/device/prebuilt/e1-time-helper"
+          (cd "$pkg/device/prebuilt" && sha256sum e1-agent e1-time-helper > SHA256SUMS)
+          cp -R "$licenses/third-party-licenses" "$pkg/"
+          (cd "$pkg" && zip -q -r "$GITHUB_WORKSPACE/release-dist/SogouPromise-E1-install.zip" device docs LICENSE THIRD_PARTY_NOTICES.md CHANGELOG.md third-party-licenses)
+          check=$(mktemp -d)
+          unzip -q release-dist/SogouPromise-E1-install.zip -d "$check"
+          (cd "$check/device/prebuilt" && sha256sum -c SHA256SUMS)
+          cmp "$check/device/agent/public_roots.pem" device/agent/public_roots.pem
+          python3 "$check/device/installer/maintain_e1.py" --help
+          (cd release-dist && sha256sum LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.zip SogouPromise-linux-* SogouPromise-E1-install.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+          release-dist/SogouPromise-linux-amd64 --version
+          test "$(release-dist/SogouPromise-linux-amd64 --schema-version)" = 12
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.14.11-preflight'
+        with:
+          name: SogouPromise-0.14.11-private-release-candidate
+          path: release-dist/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop/integration' || github.ref == 'refs/heads/develop/round3' || github.ref == 'refs/heads/release/0.14.11-preflight'
+        with:
+          name: SogouPromise-linux-candidate
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Prepare server-only upgrade
+        if: github.ref == 'refs/heads/develop/round3'
+        run: |
+          mkdir -p server-dist
+          cp dist/SogouPromise-linux-{amd64,arm64} server-dist/
+          cp docs/feedback-round3-acceptance.md server-dist/CHANGES.md
+          (cd server-dist && sha256sum SogouPromise-linux-* > SHA256SUMS && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/develop/round3'
+        with:
+          name: SogouPromise-server-candidate
+          path: server-dist/
+          if-no-files-found: error
+          retention-days: 14

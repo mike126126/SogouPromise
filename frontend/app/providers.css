@@ -1,0 +1,46 @@
+/* Shared setup / settings controls, scoped so the recording workspace is unchanged. */
+.provider-tabs{display:flex;gap:8px;margin:0 0 16px}
+.provider-tabs button{flex:1}
+.provider-tabs [aria-pressed="true"]{border-color:#df842f;background:#fff7ef;color:#9d4b17}
+.provider-modes,.provider-models{border:0;padding:0;min-width:0;margin:14px 0}
+.provider-modes legend,.provider-models legend,.provider-label{font-size:14px;font-weight:600}
+.provider-label{display:block;margin-top:14px}
+.provider-model-list{max-height:240px;overflow:auto;display:grid;gap:7px;margin:8px 0}
+.provider-option{display:flex!important;align-items:center;gap:10px;padding:11px;border:1px solid #dedbd8;border-radius:10px;margin:7px 0;cursor:pointer;overflow-wrap:anywhere;font-weight:400}
+.provider-option:has(input:checked){border-color:#df842f;background:#fff7ef}
+.provider-option:has(input:disabled):not(:has(input:checked)){opacity:.6;cursor:default}
+.provider-option input[type=radio]{width:18px!important;height:18px!important;flex:none;margin:0!important;accent-color:#df842f}
+.provider-option span{min-width:0;flex:1}
+.provider-option strong,.provider-option small{display:block;font-size:13px}
+.provider-option small{font-size:12px;color:#777;font-weight:400}
+.provider-option .provider-recommended{display:inline;color:#a6531c}
+.provider-note{font-size:13px;padding:12px;background:#f8f6f3;border-radius:9px;color:#61594e;margin:12px 0;overflow-wrap:anywhere}
+.provider-note code,.provider-note span{display:block;margin-top:6px}
+.provider-note code{font-size:12px;user-select:all}
+.provider-consent{display:flex!important;align-items:flex-start;gap:9px;font-size:13px;font-weight:400;margin-top:14px}
+.provider-consent input{width:17px!important;height:17px!important;margin:3px 0 0!important;flex:none;accent-color:#df842f}
+.provider-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-top:18px}
+.provider-actions button{white-space:normal}
+.provider-status{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;color:#a34c28;min-height:1em}
+.provider-status:empty{display:none}
+dialog:has(#provider-panel){width:min(650px,calc(100% - 32px))}
+#provider-panel input:not([type=radio]):not([type=checkbox]){width:100%;min-width:0}
+[hidden]{display:none!important}
+@media(max-width:420px){.provider-actions button{flex:1}dialog:has(#provider-panel){padding:18px;width:calc(100% - 24px)}}
+.provider-required{font-size:11px;color:#a6531c;font-weight:500}
+.provider-choice{font-size:12px;overflow-wrap:anywhere;padding:7px 0 10px;color:#766054}
+.provider-choice strong{color:#a6531c}
+.provider-models.provider-missing{outline:2px solid #d97726;outline-offset:5px;border-radius:8px;scroll-margin-top:16px}
+
+.provider-price{display:inline-block!important;color:#746c65;font-weight:500}.provider-price.is-free{color:#237b4b}.provider-recommended{color:#b25b13}
+
+/* Application-owned dropdown: consistent PWA and installation styling. */
+.app-select-native{display:none!important}
+.app-select{position:relative;display:inline-block;min-width:140px;max-width:100%;vertical-align:middle}
+.app-select-trigger{display:flex;gap:14px;align-items:center;justify-content:space-between;width:100%;padding:11px 14px;border:1px solid #e0d9d1;border-radius:9px;background:#f8f5f0;color:#4f4438;font:inherit;text-align:left;cursor:pointer}
+.app-select-trigger::after{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:0 3px 4px;flex:none}
+.app-select-options{position:absolute;z-index:80;top:calc(100% + 5px);left:0;min-width:100%;max-height:250px;overflow:auto;padding:5px;background:#fff;border:1px solid #e0d9d1;border-radius:10px;box-shadow:0 8px 30px #2e251c24}
+.app-select-options[hidden]{display:none}
+.app-select-options button{display:block;width:100%;padding:10px 12px;border:0;border-radius:6px;background:transparent;font:inherit;text-align:left;white-space:nowrap;color:#4f4438;cursor:pointer}
+.app-select-options button[aria-selected=true],.app-select-options button:hover,.app-select-options button:focus-visible{background:#fff0e6;color:#ad420b}
+.app-select-options button:disabled{opacity:.4}
