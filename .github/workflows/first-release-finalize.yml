@@ -1,0 +1,85 @@
+name: Finalize first release by ID
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/first-release-finalize.yml']
+permissions: {}
+concurrency:
+  group: first-release-draft
+  cancel-in-progress: false
+jobs:
+  finalize:
+    if: github.repository == 'mike126126/SogouPromise' && github.event.before == '798df1ee683124a80037c326227da7ca6bcc0a89'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: '48098431216'
+      ARTIFACT_ID: '16184797339'
+      SOURCE_SHA: '798df1ee683124a80037c326227da7ca6bcc0a89'
+      RELEASE_ID: '473959786'
+      TAG: v0.14.11
+      ARTIFACT_NAME: SogouPromise-0.14.11-private-release-candidate
+      ARTIFACT_DIGEST: sha256:6c68680432187aabe2116ca823d237e138a3da929e7b42bf40797fde88b3264e
+    steps:
+      - name: Verify final build and recover draft by release ID
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/actions/runs/$RUN_ID" | jq -e --arg sha "$SOURCE_SHA" --arg repo "$REPO" '.head_sha == $sha and .head_branch == "main" and .head_repository.full_name == $repo' >/dev/null
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" | jq -e '[.jobs[] | select(.name == "go" and .conclusion == "success")] | length == 1' >/dev/null
+          gh api "repos/$REPO/actions/artifacts/$ARTIFACT_ID" | jq -e --arg n "$ARTIFACT_NAME" --arg sha "$SOURCE_SHA" --arg run "$RUN_ID" --arg digest "$ARTIFACT_DIGEST" '.name == $n and .expired == false and .workflow_run.head_sha == $sha and (.workflow_run.id|tostring) == $run and .digest == $digest' >/dev/null
+          gh api "repos/$REPO/releases/$RELEASE_ID" | jq -e --arg sha "$SOURCE_SHA" '.draft == true and .target_commitish == $sha' >/dev/null
+          test -z "$(gh api "repos/$REPO/git/matching-refs/tags/$TAG" --jq '.[] | select(.ref == "refs/tags/v0.14.11") | .ref')"
+          dest="$RUNNER_TEMP/sogoupromise-release"
+          mkdir "$dest"
+          gh run download "$RUN_ID" --repo "$REPO" --name "$ARTIFACT_NAME" --dir "$dest"
+          cd "$dest"
+          printf '%s\n' CHANGELOG.md LICENSE SHA256SUMS SogouPromise-E1-install.zip SogouPromise-linux-amd64 SogouPromise-linux-arm64 THIRD_PARTY_LICENSES.zip THIRD_PARTY_NOTICES.md | LC_ALL=C sort > "$RUNNER_TEMP/expected-assets"
+          find . -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort > "$RUNNER_TEMP/actual-assets"
+          diff -u "$RUNNER_TEMP/expected-assets" "$RUNNER_TEMP/actual-assets"
+          test "$(find . -mindepth 1 -maxdepth 1 | wc -l)" -eq 8
+          sha256sum -c SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 7
+      - name: Upload changed attachments under temporary names then safely replace draft attachments
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sogoupromise-release"
+          for file in "$dir"/*; do
+            name=$(basename "$file"); digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"; size=$(stat -c%s "$file")
+            assets=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets")
+            if jq -e --arg n "$name" --arg d "$digest" --argjson s "$size" '[.[] | select(.name==$n and .digest==$d and .size==$s and .state=="uploaded")] | length==1' <<< "$assets" >/dev/null; then echo "$name: already verified"; continue; fi
+            old_id=$(jq -r --arg n "$name" '.[] | select(.name==$n) | .id' <<< "$assets")
+            temp="${name}.v0.14.11-staged"
+            staged=$(jq -c --arg n "$temp" '[.[] | select(.name==$n)]' <<< "$assets")
+            if jq -e --arg d "$digest" --argjson s "$size" 'length==1 and .[0].digest==$d and .[0].size==$s and .[0].state=="uploaded"' <<< "$staged" >/dev/null; then
+              new_id=$(jq -r '.[0].id' <<< "$staged")
+            else
+              if test "$(jq length <<< "$staged")" -ne 0; then echo "Unexpected staged asset; refusing to overwrite" >&2; exit 1; fi
+              uploaded=$(curl --fail-with-body --silent --show-error --request POST --header 'Accept: application/vnd.github+json' --header "Authorization: Bearer $GH_TOKEN" --header 'Content-Type: application/octet-stream' --header 'X-GitHub-Api-Version: 2022-11-28' --data-binary "@$file" "https://uploads.github.com/repos/$REPO/releases/$RELEASE_ID/assets?name=$temp")
+              jq -e --arg n "$temp" --arg d "$digest" --argjson s "$size" '.name==$n and .digest==$d and .size==$s and .state=="uploaded"' <<< "$uploaded" >/dev/null
+              new_id=$(jq -r .id <<< "$uploaded")
+            fi
+            if test -n "$old_id"; then gh api --method DELETE "repos/$REPO/releases/assets/$old_id" --silent; fi
+            gh api --method PATCH "repos/$REPO/releases/assets/$new_id" -f name="$name" | jq -e --arg n "$name" --arg d "$digest" --argjson s "$size" '.name==$n and .digest==$d and .size==$s and .state=="uploaded"' >/dev/null
+            echo "$name: verified replacement"
+          done
+          assets=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets")
+          jq -e 'length==8' <<< "$assets" >/dev/null
+          for file in "$dir"/*; do
+            name=$(basename "$file"); digest="sha256:$(sha256sum "$file" | cut -d ' ' -f 1)"; size=$(stat -c%s "$file")
+            jq -e --arg n "$name" --arg d "$digest" --argjson s "$size" '[.[] | select(.name==$n and .digest==$d and .size==$s and .state=="uploaded")] | length==1' <<< "$assets" >/dev/null
+          done
+      - name: Publish exact verified release with explicit tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/releases/$RELEASE_ID" | jq -e --arg sha "$SOURCE_SHA" '.draft == true and .target_commitish == $sha and (.assets|length)==8' >/dev/null
+          gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" -f tag_name="$TAG" -f target_commitish="$SOURCE_SHA" -F draft=false -F prerelease=false --jq '{id,draft,prerelease,tag_name,target_commitish,html_url}'
+          test "$(gh api "repos/$REPO/commits/$TAG" --jq .sha)" = "$SOURCE_SHA"
+          gh api "repos/$REPO/releases/$RELEASE_ID" | jq -e --arg tag "$TAG" '.draft==false and .prerelease==false and .tag_name==$tag and (.assets|length)==8' >/dev/null
