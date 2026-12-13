@@ -15,6 +15,7 @@ Item {
     property alias angle:home.angle
     property alias recordState:home.recordState
     property alias directionAvailable:home.directionAvailable
+    property alias halfRadar:home.halfRadar
     property alias idleSamplesAvailable:home.idleSamplesAvailable
     property alias statusComponent:home.statusComponent
     property string transcriptText:""
@@ -47,12 +48,13 @@ Item {
             x:root.width;width:root.width;height:root.height
             property real sx:0
             property real sy:0
-            onPressed:{sx=mouse.x;sy=mouse.y;root.moving=true}
+            onPressed:{var p=mapToItem(root,mouse.x,mouse.y);sx=p.x;sy=p.y;root.moving=true}
             onPositionChanged:{
-                if(pressed&&Math.abs(mouse.x-sx)>Math.abs(mouse.y-sy))root.offset=Math.max(-width,Math.min(width,mouse.x-sx))
+                var p=mapToItem(root,mouse.x,mouse.y)
+                if(pressed&&Math.abs(p.x-sx)>Math.abs(p.y-sy))root.offset=Math.max(-width,Math.min(width,p.x-sx))
             }
             onReleased:{
-                var dx=mouse.x-sx,dy=mouse.y-sy
+                var p=mapToItem(root,mouse.x,mouse.y),dx=p.x-sx,dy=p.y-sy
                 root.moving=false
                 if(Math.abs(dx)>=48&&Math.abs(dx)>1.3*Math.abs(dy))root.page=dx>0?0:2
                 root.offset=0
