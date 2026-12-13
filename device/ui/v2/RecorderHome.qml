@@ -9,6 +9,7 @@ Item {
     property real level:0
     property real angle:0
     property bool directionAvailable:false
+    property bool halfRadar:false
     property int recordState:2
     property bool blinkOn:true
     property bool idleSamplesAvailable:false
@@ -42,8 +43,8 @@ Item {
         onPaint:{
             var c=getContext("2d"),r=width/2-1,cx=width/2,cy=height/2
             c.clearRect(0,0,width,height);c.strokeStyle="#3A3A3C";c.lineWidth=1
-            for(var i=1;i<=3;i++){c.beginPath();c.arc(cx,cy,r*i/3,0,Math.PI*2,false);c.stroke()}
-            for(var j=0;j<4;j++){var a=j*Math.PI/4;c.beginPath();c.moveTo(cx-r*Math.cos(a),cy-r*Math.sin(a));c.lineTo(cx+r*Math.cos(a),cy+r*Math.sin(a));c.stroke()}
+            for(var i=1;i<=3;i++){c.beginPath();c.arc(cx,cy,r*i/3,root.halfRadar?Math.PI:0,Math.PI*2,false);c.stroke()}
+            for(var j=0;j<4;j++){var a=j*Math.PI/4;c.beginPath();c.moveTo(cx-r*Math.cos(a),cy-r*Math.sin(a));c.lineTo(root.halfRadar&&j>0?cx:cx+r*Math.cos(a),root.halfRadar&&j>0?cy:cy+r*Math.sin(a));c.stroke()}
             if(root.directionAvailable&&root.recordState!==1&&root.level>0){
                 var angle=(-root.angle-90)*Math.PI/180, rr=r*Math.max(.15,Math.min(1,root.level))
                 c.beginPath();c.moveTo(cx,cy);c.arc(cx,cy,rr,angle-.32,angle+.32,false);c.closePath();c.fillStyle="#6A451B";c.fill()
@@ -51,7 +52,7 @@ Item {
             }
             c.beginPath();c.arc(cx,cy,12,0,Math.PI*2,false);c.fillStyle=root.recordState===2?"#30D158":root.recordState===1&&!root.blinkOn?"#000000":"#FF453A";c.fill()
         }
-        Connections{target:root;onRecordStateChanged:radar.requestPaint();onBlinkOnChanged:radar.requestPaint();onAngleChanged:radar.requestPaint();onLevelChanged:radar.requestPaint();onDirectionAvailableChanged:radar.requestPaint()}
+        Connections{target:root;onRecordStateChanged:radar.requestPaint();onBlinkOnChanged:radar.requestPaint();onAngleChanged:radar.requestPaint();onLevelChanged:radar.requestPaint();onDirectionAvailableChanged:radar.requestPaint();onHalfRadarChanged:radar.requestPaint()}
     }
     Text{x:14;y:285;color:"#FFD60A";font.pixelSize:13;visible:wave.markCount>0&&root.recordState!==2;text:"⚑ "+wave.markCount}
     Row{anchors.horizontalCenter:parent.horizontalCenter;y:304;spacing:6;Repeater{model:3;Rectangle{width:6;height:6;radius:3;color:index===1?"#FFFFFF":"#444444"}}}
