@@ -108,6 +108,7 @@ Item {
         durationText:host.duration()
         recordState:host.nativeState
         directionAvailable:host.currentMode>=1&&host.currentMode<=3
+        halfRadar:host.currentMode===2||host.currentMode===Constant.MusicMode
         transcriptText:host.liveText
         transcriptStatus:host.currentMode===Constant.MusicMode?"音乐模式暂不支持实时转写":host.liveStatus
         statusComponent:Component{
