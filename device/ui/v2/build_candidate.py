@@ -15,22 +15,22 @@ import "../base_widgets"
 import "./record_pages"
 import "./function_pages"
 SogouPage {
- id:page
- property bool isHomePage:true
- enableSlidePop:false
- function moveToRecordPage(){legacy.currentIndex=0;if(v2.item)v2.item.moveHome()}
- SwipeView{id:legacy;anchors.fill:parent;clip:true;interactive:v2.status!==Loader.Ready;SogouRecordPage{id:recordPage}SogouFunctionPage{}onCurrentIndexChanged:if(currentIndex===1)functionPage.checkifHasNewVison()}
- Component.onCompleted:recordPage.recordSource=defaultRecordCmp
- Component{id:defaultRecordCmp;SogouDefaultRecordPage{}}
- Loader {
-  id:v2
-  parent:mainWindow.contentItem
-  anchors.fill:parent
-  z:101
-  visible:status===Loader.Ready&&stack.currentItem===page&&!global.isMemoRecording
-  source:"file:///userdata/e1-ui-preview-v11/V2Host.qml"
-  onLoaded:{item.nativeStack=stack;item.mit=mITRecordManage;item.music=musicRecordManage;item.device=devManage;item.globalState=global;item.bluetooth=btManager;item.meetingPage=Qt.binding(function(){return mitRecordLoader.item})}
- }
+id:page
+property bool isHomePage:true
+enableSlidePop:false
+function moveToRecordPage(){legacy.currentIndex=0;if(v2.item)v2.item.moveHome()}
+SwipeView{id:legacy;anchors.fill:parent;clip:true;interactive:v2.status!==Loader.Ready;SogouRecordPage{id:recordPage}SogouFunctionPage{id:functionPage}onCurrentIndexChanged:if(currentIndex===1)functionPage.checkifHasNewVison()}
+Component.onCompleted:recordPage.recordSource=defaultRecordCmp
+Component{id:defaultRecordCmp;SogouDefaultRecordPage{}}
+Loader {
+id:v2
+parent:mainWindow.contentItem
+width:320;height:320
+z:101
+visible:status===Loader.Ready&&stack.currentItem===page&&!global.isMemoRecording
+source:"file:///userdata/e1-ui-preview-v11/V2Host.qml"
+onLoaded:{item.nativeStack=stack;item.mit=mITRecordManage;item.music=musicRecordManage;item.device=devManage;item.globalState=global;item.bluetooth=btManager;item.meetingPage=Qt.binding(function(){return mitRecordLoader.item})}
+}
 }
 '''
 POWER = r'''import QtQuick 2.9
