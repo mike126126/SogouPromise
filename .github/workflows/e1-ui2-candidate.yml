@@ -1,0 +1,33 @@
+name: E1 UI 2 candidate checks
+on:
+  push:
+    branches: ['develop/e1-ui-2']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Save candidate source for private local OEM integration
+        uses: actions/upload-artifact@v4
+        with:
+          name: e1-ui2-source
+          path: |
+            device/ui/v2/
+          retention-days: 7
+      - name: Install Qt Quick test runtime
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qtdeclarative5-dev-tools qml-module-qtquick2 qml-module-qttest qml-module-qtquick-window2 qml-module-qtquick-controls2
+      - name: Native-independent UI component tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          QT_QUICK_BACKEND: software
+        run: /usr/lib/qt5/bin/qmltestrunner -input device/ui/v2/tests
+      - name: Installer host and transaction regression
+        run: |
+          python3 -B device/installer/host_test.py
+          python3 -B device/installer/maintenance_test.py
