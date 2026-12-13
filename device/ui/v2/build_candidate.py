@@ -19,10 +19,9 @@ SogouPage {
  property bool isHomePage:true
  enableSlidePop:false
  function moveToRecordPage(){legacy.currentIndex=0;if(v2.item)v2.item.moveHome()}
- SwipeView{id:legacy;anchors.fill:parent;clip:true;interactive:v2.status!==Loader.Ready;SogouRecordPage{id:recordPage}SogouFunctionPage{id:functionPage}onCurrentIndexChanged:if(currentIndex===1)functionPage.checkifHasNewVison()}
+ SwipeView{id:legacy;anchors.fill:parent;clip:true;interactive:v2.status!==Loader.Ready;SogouRecordPage{id:recordPage}SogouFunctionPage{}onCurrentIndexChanged:if(currentIndex===1)functionPage.checkifHasNewVison()}
  Component.onCompleted:recordPage.recordSource=defaultRecordCmp
  Component{id:defaultRecordCmp;SogouDefaultRecordPage{}}
- SogouPageIndicator{count:legacy.count;currentIndex:legacy.currentIndex;anchors.bottom:legacy.bottom;anchors.horizontalCenter:legacy.horizontalCenter}
  Loader {
   id:v2
   parent:mainWindow.contentItem
