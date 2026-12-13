@@ -16,6 +16,21 @@ Item {
     property real initialY: 0
     property real edgeWidth: 20
     property real threshold: 9
+    property real velocityX: 0
+    property real velocityY: 0
+    property real lastX: 0
+    property real lastY: 0
+    property double lastTime: 0
+    Timer {
+        id: coast; interval: 16; repeat: true
+        onTriggered: {
+            var b=root.bounds(), nx=root.panX+root.velocityX, ny=root.panY+root.velocityY
+            root.panX=root.clamp(nx,b[0],b[1]);root.panY=root.clamp(ny,b[2],b[3])
+            root.velocityX=nx===root.panX?root.velocityX*0.86:0
+            root.velocityY=ny===root.panY?root.velocityY*0.86:0
+            if(Math.abs(root.velocityX)+Math.abs(root.velocityY)<0.5)stop()
+        }
+    }
     property var entries: [
         ["date","日期时间","#636366",0,-2],
         ["about","关于","#636366",1,-2],
@@ -80,6 +95,8 @@ Item {
     MouseArea {
         anchors.fill:parent
         onPressed:{
+            coast.stop();root.velocityX=0;root.velocityY=0
+            root.lastX=mouse.x;root.lastY=mouse.y;root.lastTime=Date.now()
             root.startX=mouse.x;root.startY=mouse.y
             root.initialX=root.panX;root.initialY=root.panY
             root.edgeGesture=mouse.x>=width-root.edgeWidth
@@ -90,6 +107,10 @@ Item {
             var dx=mouse.x-root.startX,dy=mouse.y-root.startY
             if(Math.abs(dx)+Math.abs(dy)>root.threshold)root.dragging=true
             if(root.dragging&&!root.edgeGesture){
+                var now=Date.now(),dt=Math.max(1,now-root.lastTime)
+                root.velocityX=root.clamp((mouse.x-root.lastX)*16/dt,-18,18)
+                root.velocityY=root.clamp((mouse.y-root.lastY)*16/dt,-18,18)
+                root.lastX=mouse.x;root.lastY=mouse.y;root.lastTime=now
                 var b=root.bounds()
                 root.panX=root.clamp(root.initialX+dx,b[0],b[1])
                 root.panY=root.clamp(root.initialY+dy,b[2],b[3])
@@ -99,6 +120,8 @@ Item {
             var dx=mouse.x-root.startX,dy=mouse.y-root.startY
             if(root.edgeGesture&&dx<=-48&&Math.abs(dx)>1.4*Math.abs(dy)){
                 root.returnHome()
+            }else if(root.dragging&&!root.edgeGesture&&Date.now()-root.lastTime<90){
+                if(Math.abs(root.velocityX)+Math.abs(root.velocityY)>0.5)coast.start()
             }else if(!root.dragging&&Math.abs(dx)+Math.abs(dy)<=root.threshold){
                 var i=root.hit(mouse.x,mouse.y)
                 if(i>=0)root.openFunction(root.entries[i][0])
