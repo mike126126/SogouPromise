@@ -35,7 +35,7 @@ function open(key, ctx) {
         if(!page)return false
         var engine=ctx.mit
         page.initPage(mode?engine.slotGetRecordMode():engine.slotGetNoiseReduceLevel())
-        page.moveToCurItem()
+        // Grid-based v0.14.11 pages initialize selection without a ListView.
         page.valueChanged.connect(function(value){
             if(value<0 || ctx.busy())return
             if(mode){
