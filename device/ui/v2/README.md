@@ -1,6 +1,6 @@
 # E1 UI 2.0 — native component development branch
 
-Status: **component implementation only; not an installable device release**. The original installer, manifest, delta recipes, recording engines, agent and main branch remain unchanged.
+Status: **native entry integration and local candidate builder implemented; not an installable device release**. The original installer, manifest, delta recipes, recording engines, agent and main branch remain unchanged.
 
 ## Native integration contract
 
@@ -43,3 +43,15 @@ Before removing the old device-settings route, inventory the actual native subme
 4. Run existing installer tests and new gesture tests. Build a branch-only candidate, not a public release.
 5. On real E1: confirm idle/record/pause/resume/stop, actual file and Mark persistence, 180/360° direction visualization, MP3/WAV behavior, offline and cloud sync, 21 routes, native power safety, recovery. Check no added audio capture, no recording drops or UI lockup, and check CPU/memory.
 6. Only after acceptance consider merge/release. No changes to agent/server/recorded data are required for this visual redesign.
+
+## Local candidate build (developer-only)
+
+The uploaded OEM was verified on the development host: 8,540,880 bytes, AArch64, exact original hash. The isolated two-resource replacement test retained the 494-resource tree and 492 unchanged resources. Home uses an uncompressed 1,069-byte slot (1,068 bytes used); power uses a compressed 818-byte slot (525 bytes used). This is not a complete stable-baseline build or device-runtime test.
+
+```sh
+python3 device/ui/v2/build_candidate.py --oem "$HOME/Downloads/SogouE1.original" --output-dir "$HOME/Downloads/e1-ui-v2-candidate"
+```
+
+The builder first reconstructs the exact existing release from its checked recipes, then changes only the two previously unmodified slots, verifies every other resource, and emits a private binary and build-receipt.json. Keep all reconstructed binaries private. The receipt is suitable for reporting the actual final digest. The normal installer intentionally does not accept this developer candidate; no manual ADB push or boot override is authorized by this build.
+
+The power menu is deliberately conservative while recording: the user must stop and wait for the existing native save event, then select shutdown/reboot. A missing or inaccessible native power method fails closed. Native 180-degree and music-mode rendering, exact timer and real preview behavior, and Qt 5.9-era QML compatibility remain to be verified on target.
