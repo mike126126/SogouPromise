@@ -18,7 +18,7 @@ Item {
     property string message:""
     function engineBusy(e){
         if(!e)return true
-        try{return e.slotGetRecordState()!==2}catch(err){return false}
+        try{return e.slotGetRecordState()!==2}catch(err){return true}
     }
     function request(action){
         if(!device||!globalState){message="设备状态暂不可用";return}
