@@ -161,6 +161,7 @@ final class HistoryImport {
                     f.seek(next);
                 }
                 if(rate==0||offset<0||data<=0||data%align!=0)throw new IOException("Missing PCM");
+                if((data/align)%(rate/RATE)!=0)throw new IOException("Non-integral downsample tail; unsupported in this PoC");
                 return new Header(rate,channels,offset,data/align);
             }
         }
