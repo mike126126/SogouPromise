@@ -1,0 +1,100 @@
+name: Android ASR proof-of-concept
+on:
+  push:
+    branches: ['develop/android-asr-poc']
+    paths: ['device/android/asr-poc/**', '.github/workflows/android-asr-poc.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build standalone experimental LSPosed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+          BT="$SDK/build-tools/35.0.0"
+          PLATFORM="$SDK/platforms/android-35/android.jar"
+          if [[ ! -x "$BT/d8" || ! -f "$PLATFORM" ]]; then
+            sdkmanager 'build-tools;35.0.0' 'platforms;android-35'
+          fi
+          SRC="$GITHUB_WORKSPACE/device/android/asr-poc/src"
+          W="$(mktemp -d)"
+          trap 'rm -rf "$W"' EXIT
+          cd "$W"
+          mkdir -p stub/de/robv/android/xposed/callbacks stubclasses classes dex staging/assets
+          # Compile-time declarations of the public legacy Xposed ABI only.
+          # Neither these stubs nor a third-party hook runtime are packaged.
+          cat > stub/de/robv/android/xposed/IXposedHookLoadPackage.java <<'EOF'
+          package de.robv.android.xposed;
+          import de.robv.android.xposed.callbacks.XC_LoadPackage;
+          public interface IXposedHookLoadPackage {
+              void handleLoadPackage(XC_LoadPackage.LoadPackageParam p) throws Throwable;
+          }
+          EOF
+          cat > stub/de/robv/android/xposed/callbacks/XC_LoadPackage.java <<'EOF'
+          package de.robv.android.xposed.callbacks;
+          public abstract class XC_LoadPackage {
+              public static class LoadPackageParam {
+                  public String packageName, processName;
+                  public ClassLoader classLoader;
+              }
+          }
+          EOF
+          cat > stub/de/robv/android/xposed/XC_MethodHook.java <<'EOF'
+          package de.robv.android.xposed;
+          public abstract class XC_MethodHook {
+              public static class MethodHookParam { public Object thisObject; }
+              public class Unhook {}
+              protected void afterHookedMethod(MethodHookParam p) throws Throwable {}
+          }
+          EOF
+          cat > stub/de/robv/android/xposed/XposedBridge.java <<'EOF'
+          package de.robv.android.xposed;
+          public final class XposedBridge {
+              public static XC_MethodHook.Unhook hookMethod(java.lang.reflect.Member m, XC_MethodHook h) {
+                  throw new UnsupportedOperationException();
+              }
+          }
+          EOF
+          javac --release 8 -d stubclasses $(find stub -name '*.java')
+          jar cf xposed-compile-only.jar -C stubclasses .
+          javac --release 8 -cp "$PLATFORM:xposed-compile-only.jar" -d classes $(find "$SRC" -name '*.java')
+          jar cf probe.jar -C classes .
+          "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
+          cat > AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="org.sogoupromise.asrpoc" android:versionCode="1" android:versionName="0.1-poc">
+              <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
+              <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
+                  <meta-data android:name="xposedmodule" android:value="true"/>
+                  <meta-data android:name="xposeddescription" android:value="One-shot local ASR benchmark; no recording database writes"/>
+                  <meta-data android:name="xposedminversion" android:value="82"/>
+              </application>
+          </manifest>
+          EOF
+          "$BT/aapt2" link -o unsigned.apk --manifest AndroidManifest.xml -I "$PLATFORM"
+          printf '%s\n' org.sogoupromise.asrpoc.Probe > staging/assets/xposed_init
+          cp dex/classes.dex staging/
+          (cd staging && zip -q ../unsigned.apk classes.dex assets/xposed_init)
+          "$BT/zipalign" -p -f 4 unsigned.apk aligned.apk
+          keytool -genkeypair -keystore debug.jks -storepass android -keypass android -alias probe -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=SogouPromise experimental build'
+          mkdir -p "$GITHUB_WORKSPACE/asr-output"
+          APK="$GITHUB_WORKSPACE/asr-output/SogouPromise-ASR-Probe.apk"
+          "$BT/apksigner" sign --ks debug.jks --ks-pass pass:android --key-pass pass:android --out "$APK" aligned.apk
+          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/aapt2" dump badging "$APK"
+          (cd "$GITHUB_WORKSPACE/asr-output" && sha256sum SogouPromise-ASR-Probe.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SogouPromise-ASR-Probe
+          path: asr-output/
+          retention-days: 7
