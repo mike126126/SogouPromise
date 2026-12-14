@@ -22,9 +22,10 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final String CALLBACK = "com.sogou.speech.ssasr.Engine$Callback";
     private static final String MODEL = "/vendor/etc/sogou/model/zh/model/butterfly/model_CH.awb";
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
+    private static volatile boolean unsafeEngine=false;
 
     public Probe() {
-        diagnostic("v0.10 entry constructed");
+        diagnostic("v0.11 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -60,12 +61,24 @@ public final class Probe implements IXposedHookLoadPackage {
                         OemRecordingState.attach(a);
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v10.txt");
+                        File marker = new File(dir, "ready-v11.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.10 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.11 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
+                        if(unsafeEngine||RUNNING.get())return;
                         if(StateProbe.startIfRequested(a,dir))return;
+                        File queue=new File(dir,"queue-v11");
+                        if(queue.isDirectory()){
+                            if(!RUNNING.compareAndSet(false,true))return;
+                            android.content.Context app=a.getApplicationContext();
+                            Thread worker=new Thread(()->{
+                                try{runQueue(p.classLoader,app,queue);}
+                                catch(Throwable e){diagnostic("Queue halted: "+e);}
+                                finally{RUNNING.set(false);}
+                            },"SogouASRQueue");
+                            worker.setPriority(Thread.MIN_PRIORITY);worker.start();return;
+                        }
                         File pending = new File(dir, "request.wav");
                         File work = new File(dir, "working.wav");
                         if(new File(dir,"result.json").exists())return;
@@ -76,7 +89,8 @@ public final class Probe implements IXposedHookLoadPackage {
                                 RUNNING.set(false);diagnostic("request not claimed; ambiguous job state");return;
                             }
                         }
-                        Thread t = new Thread(() -> runJob(p.classLoader, a.getApplicationContext(), dir, work), "SogouASRProbe");
+                        android.content.Context app=a.getApplicationContext();
+                        Thread t = new Thread(() -> {try{runJob(p.classLoader,app,dir,work,false);}finally{RUNNING.set(false);}}, "SogouASRProbe");
                         t.setPriority(Thread.MIN_PRIORITY);
                         t.start();
                     } catch (Throwable e) {
@@ -176,28 +190,33 @@ public final class Probe implements IXposedHookLoadPackage {
             .put("confirmed_audio_ms",cp.next*1000/16000).put("audio_ms",cp.samples*1000/16000)
             .put("interruptions",cp.interruptions));
     }
-    private static void runJob(ClassLoader cl,android.content.Context context,File dir,File work){
+    private static boolean runJob(ClassLoader cl,android.content.Context context,File dir,File work,boolean queued){
         long began=SystemClock.elapsedRealtime();
         JSONObject last=new JSONObject();
         JSONArray attempts=new JSONArray();
         Checkpoint cp=null;
+        boolean safe=true;
         try{
             cp=new Checkpoint(dir,work);
             long initial=cp.next;
-            boolean autoResume="com.sogou.iot.dolphin.launcher".equals(context.getPackageName()) && new File(dir,"test-auto-resume").isFile();
+            boolean autoResume="com.sogou.iot.dolphin.launcher".equals(context.getPackageName()) && (queued||new File(dir,"test-auto-resume").isFile());
             // Auto-resume is opt-in for the E2 three-layer validation.
             // No engine is retained while waiting; no wake lock is acquired.
             JSONArray waitEvents=new JSONArray();
+            int resumesThisRun=0;
             while(true){
                 if(cancelRequested(dir)){last=new JSONObject().put("status","cancelled");break;}
                 progress(dir,cp,"running");
+                safe=false;
                 last=runAttempt(cl,context,dir,work,cp);
+                safe=last.optBoolean("job_destroy_ok")&&last.optBoolean("attempt_cleanup_ok");
+                if(!safe)unsafeEngine=true;
                 attempts.put(last);
                 String status=last.optString("status");
                 if(!"recording_guard_stop".equals(status)||!last.optBoolean("job_destroy_ok")||
                     !last.optBoolean("attempt_cleanup_ok",false))break;
                 cp.interruptions++;cp.save();
-                if(!autoResume||cp.interruptions>=12)break;
+                if(!autoResume||++resumesThisRun>=12)break;
                 diagnostic("recording preempted ASR; checkpoint_ms="+cp.next*1000/16000+"; engine released");
                 progress(dir,cp,"waiting_for_idle");
                 RecordingGuard guard=new RecordingGuard((android.media.AudioManager)context.getSystemService(android.content.Context.AUDIO_SERVICE),context.getPackageName());
@@ -229,7 +248,10 @@ public final class Probe implements IXposedHookLoadPackage {
                 if(!ready){last=new JSONObject().put("status",cancelRequested(dir)?"cancelled":"resume_wait_timeout");break;}
                 diagnostic("capture idle; resuming from checkpoint_ms="+cp.next*1000/16000);
             }
-            JSONObject finalReport=new JSONObject().put("version","0.10-poc")
+            if(queued&&safe&&("resume_wait_timeout".equals(last.optString("status"))||"recording_guard_unavailable".equals(last.optString("status"))||"recording_guard_stop".equals(last.optString("status")))){
+                progress(dir,cp,"deferred");return false;
+            }
+            JSONObject finalReport=new JSONObject().put("version","0.11-poc")
                 .put("status",last.optString("status","error")).put("audio_ms",cp.samples*1000/16000)
                 .put("confirmed_audio_ms",cp.next*1000/16000).put("segments",cp.confirmed)
                 .put("segment_count",cp.confirmed.length()).put("transcript",cp.transcript())
@@ -240,16 +262,86 @@ public final class Probe implements IXposedHookLoadPackage {
             writeAtomic(new File(dir,"result.json"),finalReport);
             progress(dir,cp,finalReport.getString("status"));
             diagnostic("Job finished: "+finalReport.getString("status")+" confirmed_ms="+cp.next*1000/16000);
+            return safe;
         }catch(Throwable e){
             diagnostic("Job error: "+e);
             try{
-                JSONObject failure=new JSONObject().put("version","0.10-poc").put("status","error")
+                JSONObject failure=new JSONObject().put("version","0.11-poc").put("status","error")
                     .put("error",e.toString()).put("attempts",attempts);
                 if(cp!=null)failure.put("confirmed_audio_ms",cp.next*1000/16000)
                     .put("segments",cp.confirmed).put("transcript",cp.transcript());
                 writeAtomic(new File(dir,"result.json"),failure);
-            }catch(Throwable ignored){diagnostic("Unable to persist failure: "+ignored);}
-        }finally{RUNNING.set(false);}
+            }catch(Throwable ignored){diagnostic("Unable to persist failure: "+ignored);return false;}
+            if(!safe)unsafeEngine=true;
+            return safe;
+        }
+    }
+
+
+    // Queue is opt-in by creating the private queue-v11 directory. Inbox entries
+    // are complete directories published by atomic rename, never open recordings.
+    private static File[] sortedDirs(File parent,String regex)throws IOException{
+        if(!parent.isDirectory()&&!parent.mkdir())throw new IOException("Cannot create "+parent);
+        File[] list=parent.listFiles(f->f.isDirectory()&&f.getName().matches(regex));
+        if(list==null)throw new IOException("Cannot list "+parent);
+        java.util.Arrays.sort(list,java.util.Comparator.comparing(File::getName));
+        return list;
+    }
+    private static void queueStatus(File root,String state,String active,int ok,int failed,int pending,int duplicates)throws Exception{
+        writeAtomic(new File(root,"queue-status.json"),new JSONObject().put("status",state)
+            .put("active_job",active).put("completed",ok).put("failed",failed)
+            .put("pending",pending).put("duplicates",duplicates).put("pid",android.os.Process.myPid()));
+    }
+    private static void runQueue(ClassLoader cl,android.content.Context context,File root)throws Exception{
+        if(!"com.sogou.iot.dolphin.launcher".equals(context.getPackageName()))throw new IOException("Queue E2 only");
+        File inbox=new File(root,"inbox"),jobs=new File(root,"jobs"),dups=new File(root,"duplicates");
+        File[] existing=sortedDirs(jobs,"[0-9]{12}-[a-f0-9]{64}");
+        sortedDirs(dups,"[0-9]{12}-[a-f0-9]{64}");
+        java.util.HashSet<String> seen=new java.util.HashSet<>();
+        for(File job:existing)seen.add(job.getName().substring(13));
+        for(File entry:sortedDirs(inbox,"[0-9]{12}")){
+            File input=new File(entry,"working.wav");
+            if(!input.isFile()||input.length()>MAX_SAMPLES*2+1048576)throw new IOException("Invalid inbox input: "+entry.getName());
+            // Private directory, only immutable published input allowed.
+            if(!entry.getCanonicalFile().equals(entry.getAbsoluteFile())||
+                !input.getCanonicalFile().equals(input.getAbsoluteFile()))throw new IOException("Unexpected symbolic link");
+            String hash=sha256(input),id=entry.getName()+"-"+hash;
+            File target=new File(seen.contains(hash)?dups:jobs,id);
+            if(target.exists()||!entry.renameTo(target))throw new IOException("Cannot claim inbox "+entry.getName());
+            seen.add(hash);
+            diagnostic("Queue claimed "+id+" duplicate="+target.getParentFile().equals(dups));
+        }
+        File[] batch=sortedDirs(jobs,"[0-9]{12}-[a-f0-9]{64}");
+        int duplicateCount=sortedDirs(dups,"[0-9]{12}-[a-f0-9]{64}").length;
+        for(File job:batch){
+            int ok=0,failed=0,pending=0;
+            for(File j:batch){
+                File result=new File(j,"result.json");
+                if(!result.exists()&&!new File(j,"result.json.bak").exists()){pending++;continue;}
+                JSONObject report=new JSONObject(new String(new android.util.AtomicFile(result).readFully(),"UTF-8"));
+                if("all_segments_confirmed".equals(report.optString("status")))ok++;else failed++;
+            }
+            File result=new File(job,"result.json");
+            if(result.exists()||new File(job,"result.json.bak").exists())continue;
+            queueStatus(root,"running",job.getName(),ok,failed,pending,duplicateCount);
+            diagnostic("Queue start "+job.getName());
+            File work=new File(job,"working.wav");
+            if(!work.isFile()||!sha256(work).equals(job.getName().substring(13))){
+                writeAtomic(result,new JSONObject().put("version","0.11-poc").put("status","error").put("error","Queue input fingerprint mismatch"));
+                continue;
+            }
+            if(!runJob(cl,context,job,work,true)){
+                queueStatus(root,unsafeEngine?"unsafe_engine":"deferred",job.getName(),ok,failed,pending,duplicateCount);
+                diagnostic("Queue halted safely at "+job.getName());return;
+            }
+        }
+        int ok=0,failed=0;
+        for(File j:batch){
+            JSONObject report=new JSONObject(new String(new android.util.AtomicFile(new File(j,"result.json")).readFully(),"UTF-8"));
+            if("all_segments_confirmed".equals(report.optString("status")))ok++;else failed++;
+        }
+        queueStatus(root,"drained","",ok,failed,0,duplicateCount);
+        diagnostic("Queue drained completed="+ok+" failed="+failed+" duplicates="+duplicateCount);
     }
 
     private static JSONObject runAttempt(ClassLoader cl, android.content.Context context, File dir, File work,Checkpoint cp) {
@@ -270,7 +362,7 @@ public final class Probe implements IXposedHookLoadPackage {
         long confirmedAudioMs=cp.next*1000/16000;
         try (Wav wav = new Wav(work)) {
             wav.seekSample(cp.next);
-            report.put("version","0.10-poc").put("audio_ms",wav.samples*1000L/16000)
+            report.put("version","0.11-poc").put("audio_ms",wav.samples*1000L/16000)
                   .put("segments",segments).put("attempt_start_ms",cp.next*1000/16000).put("rss_before_kib",baseline)
                   .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
                   .put("memory_before",memory()).put("recording_guard","oem_android_and_alsa_capture_poll");
