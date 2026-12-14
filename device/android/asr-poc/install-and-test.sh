@@ -49,7 +49,7 @@ test ! -e $DIR/request.wav
 mv $DIR/result.json $DIR/result-v07-$STAMP.json
 mv $DIR/working.wav $DIR/request.wav
 for name in checkpoint.json checkpoint.json.bak progress.json progress.json.bak result.json.bak; do
-  if test -e $DIR/$name; then mv $DIR/$name $DIR/$name-$STAMP; fi
+  if test -e $DIR/\$name; then mv $DIR/\$name $DIR/\$name-$STAMP; fi
 done
 touch $DIR/test-auto-resume
 chown 1000:1000 $DIR/test-auto-resume
