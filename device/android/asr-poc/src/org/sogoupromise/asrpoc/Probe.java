@@ -24,7 +24,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
 
     public Probe() {
-        diagnostic("v0.2 entry constructed");
+        diagnostic("v0.3 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -59,9 +59,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         if (!launcher.isInstance(a)) return;
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v02.txt");
+                        File marker = new File(dir, "ready-v03.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.2 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.3 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File pending = new File(dir, "request.wav");
@@ -105,7 +105,13 @@ public final class Probe implements IXposedHookLoadPackage {
             destroy = c.getMethod("destroy");
             final JSONArray events = new JSONArray();
             final Object lock = new Object();
-            final CountDownLatch end = new CountDownLatch(1);
+            final JSONArray rawCallbacks = new JSONArray();
+            final java.util.concurrent.atomic.AtomicLong lastCallback = new java.util.concurrent.atomic.AtomicLong(0);
+            final AtomicBoolean inputEnded = new AtomicBoolean(false);
+            final AtomicBoolean breakAfterInput = new AtomicBoolean(false);
+            final AtomicBoolean anyBreak = new AtomicBoolean(false);
+            final java.util.concurrent.atomic.AtomicReference<String> phase =
+                new java.util.concurrent.atomic.AtomicReference<>("input");
             Object listener = Proxy.newProxyInstance(cl, new Class<?>[]{cb}, (proxy, method, args) -> {
                 String name = method.getName();
                 if ("hashCode".equals(name)) return System.identityHashCode(proxy);
@@ -113,7 +119,16 @@ public final class Probe implements IXposedHookLoadPackage {
                 if ("toString".equals(name)) return "SogouASRProbeCallback";
                 if ("onAsrResult".equals(name) && args != null && args.length == 1) {
                     try {
-                        JSONObject result = new JSONObject(String.valueOf(args[0]));
+                        String raw = String.valueOf(args[0]);
+                        lastCallback.set(SystemClock.elapsedRealtime());
+                        synchronized (lock) {
+                            if (rawCallbacks.length() < 128) {
+                                rawCallbacks.put(new JSONObject()
+                                    .put("at_ms", SystemClock.elapsedRealtime()-began)
+                                    .put("phase", phase.get()).put("json", raw));
+                            }
+                        }
+                        JSONObject result = new JSONObject(raw);
                         JSONArray rows = result.optJSONArray("result");
                         if (rows != null) synchronized (lock) {
                             for (int i=0;i<rows.length();i++) {
@@ -126,7 +141,10 @@ public final class Probe implements IXposedHookLoadPackage {
                                 if (events.length() < 512) events.put(new JSONObject()
                                     .put("text",value).put("break",done)
                                     .put("at_ms",SystemClock.elapsedRealtime()-began));
-                                if (done) end.countDown();
+                                if (done) {
+                                    anyBreak.set(true);
+                                    if (inputEnded.get()) breakAfterInput.set(true);
+                                }
                             }
                         }
                     } catch (Exception ignored) { Log.w(TAG, "Unrecognized callback format"); }
@@ -155,14 +173,58 @@ public final class Probe implements IXposedHookLoadPackage {
             report.put("feed_ms",SystemClock.elapsedRealtime()-mark).put("blocks",seq)
                   .put("nonzero_feed_codes",codes);
             mark = SystemClock.elapsedRealtime();
-            // The OEM interface uses a silence tail followed by a packet ID of -1.
+            // Keep the same 3200-sample blocks for a comparable benchmark.
+            phase.set("tail");
             report.put("tail_rc", (Integer)feed.invoke(engine,new short[16000],++seq));
+            inputEnded.set(true);
+            phase.set("end_packet");
             report.put("end_rc", (Integer)feed.invoke(engine,new short[1600],-1));
-            boolean signalled = end.await(5,TimeUnit.SECONDS);
-            report.put("final_wait_ms",SystemClock.elapsedRealtime()-mark).put("break_seen",signalled);
-            // Snapshot raw callback events, not an assertion of complete transcription.
-            synchronized (lock) { report.put("events",new JSONArray(events.toString())); }
-            report.put("status",signalled ? "callback_received" : "callback_timeout");
+            long sentEnd = SystemClock.elapsedRealtime();
+            phase.set("drain");
+            // Bounded callback drain. Silence is not a final result.
+            while (SystemClock.elapsedRealtime()-sentEnd < 2000) {
+                long now = SystemClock.elapsedRealtime();
+                if (now-sentEnd >= 250 && breakAfterInput.get() &&
+                    now-lastCallback.get() >= 250) break;
+                Thread.sleep(25);
+            }
+            report.put("drain_ms", SystemClock.elapsedRealtime()-sentEnd);
+            // Observe any callbacks issued during stop, rather than snapshotting before stop.
+            phase.set("stop");
+            long stopAt = SystemClock.elapsedRealtime();
+            try {
+                stop.invoke(engine);
+                started = false;
+            } catch (Throwable e) {
+                clean=false;
+                throw e;
+            }
+            report.put("stop_ms",SystemClock.elapsedRealtime()-stopAt);
+            phase.set("post_stop");
+            long postStop=SystemClock.elapsedRealtime();
+            while (SystemClock.elapsedRealtime()-postStop < 750) {
+                long now=SystemClock.elapsedRealtime();
+                if (now-postStop >= 250 && now-lastCallback.get() >= 250) break;
+                Thread.sleep(25);
+            }
+            report.put("post_stop_ms",SystemClock.elapsedRealtime()-postStop);
+            report.put("final_wait_ms",SystemClock.elapsedRealtime()-mark)
+                  .put("break_seen",anyBreak.get())
+                  .put("break_after_input",breakAfterInput.get());
+            synchronized (lock) {
+                report.put("events",new JSONArray(events.toString()))
+                      .put("raw_callbacks",new JSONArray(rawCallbacks.toString()))
+                      .put("raw_callbacks_capped",rawCallbacks.length()>=128);
+                String latest="";
+                for (int i=0;i<events.length();i++) {
+                    JSONObject event=events.getJSONObject(i);
+                    String value=event.optString("text","");
+                    if (!value.isEmpty()) latest=value;
+                }
+                report.put("latest_candidate",latest);
+                report.put("status",breakAfterInput.get() ? "break_observed_after_input" :
+                    latest.isEmpty() ? "no_text" : "text_unconfirmed");
+            }
         } catch (Throwable e) {
             try { report.put("status","error").put("error",e.toString()); } catch (Exception ignored) {}
             Log.e(TAG,"Benchmark failed",e);
@@ -178,7 +240,7 @@ public final class Probe implements IXposedHookLoadPackage {
                     out.write(report.toString(2).getBytes("UTF-8")); out.getFD().sync();
                 }
                 if (!tmp.renameTo(new File(dir,"result.json"))) throw new IOException("result rename failed");
-                Log.i(TAG,"Benchmark finished: "+report.optString("status")+", ms="+report.optLong("total_ms"));
+                diagnostic("Benchmark finished: "+report.optString("status")+", ms="+report.optLong("total_ms"));
             } catch (Exception e) { Log.e(TAG,"Result write failed",e); }
             // Retain the input copy until the operator explicitly clears the private test directory.
             RUNNING.set(false);
