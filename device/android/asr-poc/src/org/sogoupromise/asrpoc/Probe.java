@@ -1,0 +1,198 @@
+package org.sogoupromise.asrpoc;
+
+import android.app.Activity;
+import android.os.SystemClock;
+import android.util.Log;
+import de.robv.android.xposed.IXposedHookLoadPackage;
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+import de.robv.android.xposed.callbacks.XC_LoadPackage;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import java.io.*;
+import java.lang.reflect.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** One-shot benchmark only. No database, microphone, network, service or wake lock. */
+public final class Probe implements IXposedHookLoadPackage {
+    private static final String TAG = "SogouASRProbe";
+    private static final String LAUNCHER = "com.sogou.iot.b1pro.launcher.Launcher";
+    private static final String BF = "com.sogou.speech.butterfly.BFASRJNIInterface";
+    private static final String CALLBACK = "com.sogou.speech.ssasr.Engine$Callback";
+    private static final String MODEL = "/vendor/etc/sogou/model/zh/model/butterfly/model_CH.awb";
+    private static final AtomicBoolean RUNNING = new AtomicBoolean();
+
+    @Override public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam p) throws Throwable {
+        if (!("com.sogou.iot.dolphin.launcher".equals(p.packageName) ||
+              "com.sogou.iot.b1pro.launcher".equals(p.packageName))) return;
+        if (!p.packageName.equals(p.processName)) return;
+        XposedBridge.hookMethod(Activity.class.getDeclaredMethod("onResume"), new XC_MethodHook() {
+            @Override protected void afterHookedMethod(MethodHookParam h) {
+                try {
+                    Activity a = (Activity) h.thisObject;
+                    if (!LAUNCHER.equals(a.getClass().getName())) return;
+                    File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
+                    File pending = new File(dir, "request.wav");
+                    if (!pending.isFile() || !RUNNING.compareAndSet(false, true)) return;
+                    File work = new File(dir, "working.wav");
+                    if (work.exists() || !pending.renameTo(work)) {
+                        RUNNING.set(false); Log.w(TAG, "Request not claimed"); return;
+                    }
+                    Thread t = new Thread(() -> runProbe(p.classLoader, dir, work), "SogouASRProbe");
+                    t.setPriority(Thread.MIN_PRIORITY);
+                    t.start();
+                } catch (Throwable e) {
+                    Log.e(TAG, "Hook error", e);
+                }
+            }
+        });
+        Log.i(TAG, "Probe ready: " + p.packageName);
+    }
+
+    private static void runProbe(ClassLoader cl, File dir, File work) {
+        JSONObject report = new JSONObject();
+        long began = SystemClock.elapsedRealtime();
+        Object engine = null;
+        Method stop = null, destroy = null;
+        boolean started = false;
+        boolean clean = true;
+        try (Wav wav = new Wav(work)) {
+            report.put("audio_ms", wav.samples * 1000L / 16000);
+            if (!new File(MODEL).isFile()) throw new IOException("Chinese model missing");
+            Class<?> c = Class.forName(BF, true, cl);
+            Class<?> cb = Class.forName(CALLBACK, false, cl);
+            Method init = c.getMethod("init", String.class);
+            Method start = c.getMethod("start", String.class, cb);
+            Method feed = c.getMethod("processSoundData", short[].class, int.class);
+            stop = c.getMethod("stop");
+            destroy = c.getMethod("destroy");
+            final JSONArray events = new JSONArray();
+            final Object lock = new Object();
+            final CountDownLatch end = new CountDownLatch(1);
+            Object listener = Proxy.newProxyInstance(cl, new Class<?>[]{cb}, (proxy, method, args) -> {
+                String name = method.getName();
+                if ("hashCode".equals(name)) return System.identityHashCode(proxy);
+                if ("equals".equals(name)) return proxy == args[0];
+                if ("toString".equals(name)) return "SogouASRProbeCallback";
+                if ("onAsrResult".equals(name) && args != null && args.length == 1) {
+                    try {
+                        JSONObject result = new JSONObject(String.valueOf(args[0]));
+                        JSONArray rows = result.optJSONArray("result");
+                        if (rows != null) synchronized (lock) {
+                            for (int i=0;i<rows.length();i++) {
+                                JSONObject row = rows.optJSONObject(i);
+                                if (row == null) continue;
+                                String value = row.optString("text", "");
+                                boolean done = row.optBoolean("isbreak", false)
+                                    || row.optInt("isbreak", 0) == 1
+                                    || "1".equals(row.optString("isbreak"));
+                                if (events.length() < 512) events.put(new JSONObject()
+                                    .put("text",value).put("break",done)
+                                    .put("at_ms",SystemClock.elapsedRealtime()-began));
+                                if (done) end.countDown();
+                            }
+                        }
+                    } catch (Exception ignored) { Log.w(TAG, "Unrecognized callback format"); }
+                }
+                return null;
+            });
+            long mark = SystemClock.elapsedRealtime();
+            engine = c.getDeclaredConstructor().newInstance();
+            int initRc = (Integer)init.invoke(engine, new JSONObject().put("service","local")
+                .put("lang","zh").put("local_butterfly_model_file_path",MODEL).toString());
+            report.put("init_ms",SystemClock.elapsedRealtime()-mark).put("init_rc",initRc);
+            if (initRc != 0) throw new IOException("init failed: "+initRc);
+            mark = SystemClock.elapsedRealtime();
+            int startRc = (Integer)start.invoke(engine, "{}",listener);
+            report.put("start_rc",startRc).put("start_ms",SystemClock.elapsedRealtime()-mark);
+            if (startRc != 0) throw new IOException("start failed: "+startRc);
+            started = true;
+            mark = SystemClock.elapsedRealtime();
+            int seq = 0;
+            JSONArray codes = new JSONArray();
+            while (wav.remaining > 0) {
+                short[] block = wav.read(3200);
+                int rc = (Integer)feed.invoke(engine,block,++seq);
+                if (rc != 0 && codes.length() < 20) codes.put(rc);
+            }
+            report.put("feed_ms",SystemClock.elapsedRealtime()-mark).put("blocks",seq)
+                  .put("nonzero_feed_codes",codes);
+            mark = SystemClock.elapsedRealtime();
+            // The OEM interface uses a silence tail followed by a packet ID of -1.
+            report.put("tail_rc", (Integer)feed.invoke(engine,new short[16000],++seq));
+            report.put("end_rc", (Integer)feed.invoke(engine,new short[1600],-1));
+            boolean signalled = end.await(5,TimeUnit.SECONDS);
+            report.put("final_wait_ms",SystemClock.elapsedRealtime()-mark).put("break_seen",signalled);
+            // Snapshot raw callback events, not an assertion of complete transcription.
+            synchronized (lock) { report.put("events",new JSONArray(events.toString())); }
+            report.put("status",signalled ? "callback_received" : "callback_timeout");
+        } catch (Throwable e) {
+            try { report.put("status","error").put("error",e.toString()); } catch (Exception ignored) {}
+            Log.e(TAG,"Benchmark failed",e);
+        } finally {
+            long mark = SystemClock.elapsedRealtime();
+            if (started && stop != null) try { stop.invoke(engine); } catch (Throwable e) { clean=false; Log.e(TAG,"Stop failed",e); }
+            if (engine != null && destroy != null) try { destroy.invoke(engine); } catch (Throwable e) { clean=false; Log.e(TAG,"Destroy failed",e); }
+            try {
+                report.put("cleanup_ok",clean).put("cleanup_ms",SystemClock.elapsedRealtime()-mark)
+                      .put("total_ms",SystemClock.elapsedRealtime()-began);
+                File tmp = new File(dir,"result.tmp");
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    out.write(report.toString(2).getBytes("UTF-8")); out.getFD().sync();
+                }
+                if (!tmp.renameTo(new File(dir,"result.json"))) throw new IOException("result rename failed");
+                Log.i(TAG,"Benchmark finished: "+report.optString("status")+", ms="+report.optLong("total_ms"));
+            } catch (Exception e) { Log.e(TAG,"Result write failed",e); }
+            // Retain the input copy until the operator explicitly clears the private test directory.
+            RUNNING.set(false);
+        }
+    }
+
+    /** RIFF chunk parser: reject unknown formats instead of guessing or touching original recordings. */
+    static final class Wav implements Closeable {
+        final RandomAccessFile f;
+        final long samples;
+        long remaining;
+        Wav(File path) throws IOException {
+            f = new RandomAccessFile(path,"r");
+            try {
+                if (f.length() < 44 || f.length() > 2_000_000) throw new IOException("Invalid input size");
+                if (!"RIFF".equals(four(f))) throw new IOException("Not RIFF");
+                long limit = 8 + u32(f);
+                if (limit > f.length() || !"WAVE".equals(four(f))) throw new IOException("Invalid WAVE");
+                boolean format = false;
+                long offset=-1, bytes=-1;
+                while (f.getFilePointer()+8 <= limit) {
+                    String id=four(f); long n=u32(f), pos=f.getFilePointer(), next=pos+n+(n&1);
+                    if(next>limit) throw new IOException("Truncated chunk");
+                    if ("fmt ".equals(id)) {
+                        if(n<16 || format) throw new IOException("Invalid fmt");
+                        int encoding=u16(f), channels=u16(f); long rate=u32(f), byteRate=u32(f);
+                        int align=u16(f), bits=u16(f);
+                        if(encoding!=1 || channels!=1 || rate!=16000 || byteRate!=32000 || align!=2 || bits!=16)
+                            throw new IOException("Requires PCM16 mono 16000 Hz");
+                        format=true;
+                    } else if ("data".equals(id)) {
+                        if(offset>=0) throw new IOException("Multiple data chunks");
+                        offset=pos; bytes=n;
+                    }
+                    f.seek(next);
+                }
+                if(!format || offset<0 || bytes<2 || (bytes&1)!=0 || bytes>30L*32000)
+                    throw new IOException("Requires nonempty audio <=30 seconds");
+                f.seek(offset); samples=bytes/2; remaining=samples;
+            } catch (IOException|RuntimeException e) { f.close(); throw e; }
+        }
+        short[] read(int max) throws IOException {
+            int n=(int)Math.min(remaining,max); byte[] b=new byte[n*2]; f.readFully(b);
+            short[] out=new short[n];
+            for(int i=0;i<n;i++) out[i]=(short)((b[2*i]&255)|(b[2*i+1]<<8));
+            remaining-=n; return out;
+        }
+        static String four(RandomAccessFile f)throws IOException {byte[] b=new byte[4];f.readFully(b);return new String(b,"US-ASCII");}
+        static int u16(RandomAccessFile f)throws IOException{return f.readUnsignedByte()|(f.readUnsignedByte()<<8);}
+        static long u32(RandomAccessFile f)throws IOException{return ((long)u16(f))|((long)u16(f)<<16);}
+        @Override public void close() throws IOException {f.close();}
+    }
+}
