@@ -23,31 +23,67 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final String MODEL = "/vendor/etc/sogou/model/zh/model/butterfly/model_CH.awb";
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
 
-    @Override public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam p) throws Throwable {
-        if (!("com.sogou.iot.dolphin.launcher".equals(p.packageName) ||
-              "com.sogou.iot.b1pro.launcher".equals(p.packageName))) return;
-        if (!p.packageName.equals(p.processName)) return;
-        XposedBridge.hookMethod(Activity.class.getDeclaredMethod("onResume"), new XC_MethodHook() {
-            @Override protected void afterHookedMethod(MethodHookParam h) {
-                try {
-                    Activity a = (Activity) h.thisObject;
-                    if (!LAUNCHER.equals(a.getClass().getName())) return;
-                    File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
-                    File pending = new File(dir, "request.wav");
-                    if (!pending.isFile() || !RUNNING.compareAndSet(false, true)) return;
-                    File work = new File(dir, "working.wav");
-                    if (work.exists() || !pending.renameTo(work)) {
-                        RUNNING.set(false); Log.w(TAG, "Request not claimed"); return;
-                    }
-                    Thread t = new Thread(() -> runProbe(p.classLoader, dir, work), "SogouASRProbe");
-                    t.setPriority(Thread.MIN_PRIORITY);
-                    t.start();
-                } catch (Throwable e) {
-                    Log.e(TAG, "Hook error", e);
-                }
+    public Probe() {
+        diagnostic("v0.2 entry constructed");
+    }
+
+    private static void diagnostic(String message) {
+        String line = "SogouASRProbe " + message;
+        Log.i(TAG, line);
+        try {
+            XposedBridge.class.getMethod("log", String.class).invoke(null, line);
+        } catch (Throwable e) {
+            Log.w(TAG, "LSPosed log unavailable", e);
+        }
+    }
+
+    @Override public void handleLoadPackage(final XC_LoadPackage.LoadPackageParam p) {
+        try {
+            diagnostic("handleLoadPackage package=" + p.packageName + " process=" + p.processName);
+            if (!("com.sogou.iot.dolphin.launcher".equals(p.packageName) ||
+                  "com.sogou.iot.b1pro.launcher".equals(p.packageName))) return;
+            if (!p.packageName.equals(p.processName)) {
+                diagnostic("skipped secondary process"); return;
             }
-        });
-        Log.i(TAG, "Probe ready: " + p.packageName);
+            Class<?> launcher = Class.forName(LAUNCHER, false, p.classLoader);
+            Method resume = null;
+            for (Class<?> type = launcher; type != null && Activity.class.isAssignableFrom(type); type = type.getSuperclass()) {
+                try { resume = type.getDeclaredMethod("onResume"); break; }
+                catch (NoSuchMethodException ignored) {}
+            }
+            if (resume == null) throw new NoSuchMethodException("Launcher.onResume");
+            XposedBridge.hookMethod(resume, new XC_MethodHook() {
+                @Override protected void afterHookedMethod(MethodHookParam h) {
+                    try {
+                        Activity a = (Activity) h.thisObject;
+                        if (!launcher.isInstance(a)) return;
+                        File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
+                        if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
+                        File marker = new File(dir, "ready-v02.txt");
+                        try (FileOutputStream stream = new FileOutputStream(marker)) {
+                            stream.write(("v0.2 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                        }
+                        diagnostic("launcher resumed; ready marker written");
+                        File pending = new File(dir, "request.wav");
+                        if (!pending.isFile() || !RUNNING.compareAndSet(false, true)) return;
+                        File work = new File(dir, "working.wav");
+                        if (work.exists() || !pending.renameTo(work)) {
+                            RUNNING.set(false); diagnostic("request not claimed"); return;
+                        }
+                        Thread t = new Thread(() -> runProbe(p.classLoader, dir, work), "SogouASRProbe");
+                        t.setPriority(Thread.MIN_PRIORITY);
+                        t.start();
+                    } catch (Throwable e) {
+                        diagnostic("resume hook error: " + e);
+                        Log.e(TAG, "Hook error", e);
+                    }
+                }
+            });
+            diagnostic("hook installed: " + resume.getDeclaringClass().getName() + ".onResume");
+        } catch (Throwable e) {
+            diagnostic("initialization failed: " + e);
+            Log.e(TAG, "Initialization failed", e);
+        }
     }
 
     private static void runProbe(ClassLoader cl, File dir, File work) {
