@@ -14,7 +14,7 @@ import java.lang.reflect.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** One-shot benchmark only. No database, microphone, network, service or wake lock. */
+/** Experimental local ASR queue; no original database, microphone or network writes. */
 public final class Probe implements IXposedHookLoadPackage {
     private static final String TAG = "SogouASRProbe";
     private static final String LAUNCHER = "com.sogou.iot.b1pro.launcher.Launcher";
@@ -23,9 +23,23 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final String MODEL = "/vendor/etc/sogou/model/zh/model/butterfly/model_CH.awb";
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
     private static volatile boolean unsafeEngine=false;
+    private static volatile boolean powerDeferred=false;
+    private static void startQueue(ClassLoader cl,android.content.Context app,File queue){
+        if(unsafeEngine||!RUNNING.compareAndSet(false,true))return;
+        powerDeferred=false;
+        Thread worker=new Thread(()->{
+            try{runQueue(cl,app,queue);}
+            catch(Throwable e){diagnostic("Queue halted: "+e);}
+            finally{
+                RUNNING.set(false);
+                if(powerDeferred&&PowerPolicy.allowed()&&!unsafeEngine)startQueue(cl,app,queue);
+            }
+        },"SogouASRQueue");
+        worker.setPriority(Thread.MIN_PRIORITY);worker.start();
+    }
 
     public Probe() {
-        diagnostic("v0.12 entry constructed");
+        diagnostic("v0.13 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -61,23 +75,20 @@ public final class Probe implements IXposedHookLoadPackage {
                         OemRecordingState.attach(a);
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v12.txt");
+                        File marker = new File(dir, "ready-v13.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.12 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.13 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
+                        File queue=new File(dir,"queue-v11");
+                        android.content.Context appContext=a.getApplicationContext();
+                        PowerPolicy.install(appContext,()->{
+                            if(powerDeferred&&queue.isDirectory())startQueue(p.classLoader,appContext,queue);
+                        });
                         if(unsafeEngine||RUNNING.get())return;
                         if(StateProbe.startIfRequested(a,dir))return;
-                        File queue=new File(dir,"queue-v11");
                         if(queue.isDirectory()){
-                            if(!RUNNING.compareAndSet(false,true))return;
-                            android.content.Context app=a.getApplicationContext();
-                            Thread worker=new Thread(()->{
-                                try{runQueue(p.classLoader,app,queue);}
-                                catch(Throwable e){diagnostic("Queue halted: "+e);}
-                                finally{RUNNING.set(false);}
-                            },"SogouASRQueue");
-                            worker.setPriority(Thread.MIN_PRIORITY);worker.start();return;
+                            startQueue(p.classLoader,appContext,queue);return;
                         }
                         File pending = new File(dir, "request.wav");
                         File work = new File(dir, "working.wav");
@@ -216,7 +227,7 @@ public final class Probe implements IXposedHookLoadPackage {
             long initial=cp.next;
             boolean autoResume="com.sogou.iot.dolphin.launcher".equals(context.getPackageName()) && (queued||new File(dir,"test-auto-resume").isFile());
             // Auto-resume is opt-in for the E2 three-layer validation.
-            // No engine is retained while waiting; no wake lock is acquired.
+            // No engine or wake lock is retained while waiting for recording idle.
             JSONArray waitEvents=new JSONArray();
             int resumesThisRun=0;
             while(true){
@@ -228,6 +239,13 @@ public final class Probe implements IXposedHookLoadPackage {
                 if(!safe)unsafeEngine=true;
                 attempts.put(last);
                 String status=last.optString("status");
+                if(queued&&safe&&("power_deferred".equals(status)||"power_unavailable".equals(status))){
+                    powerDeferred="power_deferred".equals(status);
+                    writeAtomic(new File(dir,"progress.json"),new JSONObject().put("status",status)
+                        .put("confirmed_audio_ms",cp.next*1000/16000).put("audio_ms",cp.samples*1000/16000)
+                        .put("power_signal",last.optString("power_signal")).put("wake_lock_released",last.optBoolean("wake_lock_released")));
+                    diagnostic("Power deferred: "+last.optString("power_signal"));return false;
+                }
                 if(!"recording_guard_stop".equals(status)||!last.optBoolean("job_destroy_ok")||
                     !last.optBoolean("attempt_cleanup_ok",false))break;
                 cp.interruptions++;cp.save();
@@ -266,7 +284,7 @@ public final class Probe implements IXposedHookLoadPackage {
             if(queued&&safe&&("resume_wait_timeout".equals(last.optString("status"))||"recording_guard_unavailable".equals(last.optString("status"))||"recording_guard_stop".equals(last.optString("status")))){
                 progress(dir,cp,"deferred");return false;
             }
-            JSONObject finalReport=new JSONObject().put("version","0.12-poc")
+            JSONObject finalReport=new JSONObject().put("version","0.13-poc")
                 .put("status",last.optString("status","error")).put("audio_ms",cp.samples*1000/16000)
                 .put("confirmed_audio_ms",cp.next*1000/16000).put("segments",cp.confirmed)
                 .put("segment_count",cp.confirmed.length()).put("transcript",cp.transcript())
@@ -281,7 +299,7 @@ public final class Probe implements IXposedHookLoadPackage {
         }catch(Throwable e){
             diagnostic("Job error: "+e);
             try{
-                JSONObject failure=new JSONObject().put("version","0.12-poc").put("status","error")
+                JSONObject failure=new JSONObject().put("version","0.13-poc").put("status","error")
                     .put("error",e.toString()).put("attempts",attempts);
                 if(cp!=null)failure.put("confirmed_audio_ms",cp.next*1000/16000)
                     .put("segments",cp.confirmed).put("transcript",cp.transcript());
@@ -342,7 +360,7 @@ public final class Probe implements IXposedHookLoadPackage {
             diagnostic("Queue start "+job.getName());
             File work=new File(job,"working.wav");
             if(!work.isFile()){
-                writeAtomic(result,new JSONObject().put("version","0.12-poc").put("status","error").put("error","Queue input fingerprint mismatch"));
+                writeAtomic(result,new JSONObject().put("version","0.13-poc").put("status","error").put("error","Queue input fingerprint mismatch"));
                 continue;
             }
             if(!runJob(cl,context,job,work,true)){
@@ -375,16 +393,17 @@ public final class Probe implements IXposedHookLoadPackage {
         android.media.AudioManager audio = (android.media.AudioManager)context.getSystemService(android.content.Context.AUDIO_SERVICE);
         RecordingGuard guard = new RecordingGuard(audio, context.getPackageName());
         long confirmedAudioMs=cp.next*1000/16000;
+        PowerPolicy.Lease power=new PowerPolicy.Lease(context);
         try (Wav wav = new Wav(work)) {
             wav.seekSample(cp.next);
-            report.put("version","0.12-poc").put("audio_ms",wav.samples*1000L/16000)
+            report.put("version","0.13-poc").put("audio_ms",wav.samples*1000L/16000)
                   .put("segments",segments).put("attempt_start_ms",cp.next*1000/16000).put("rss_before_kib",baseline)
                   .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
                   .put("memory_before",memory()).put("recording_guard","oem_android_and_alsa_capture_poll");
             if(wav.remaining==0){report.put("status","all_segments_confirmed").put("processed_audio_ms",wav.samples*1000/16000);return report;}
             guard.discover();
             report.put("alsa_capture_paths",new JSONArray(guard.paths));
-            guard.check();
+            guard.check();power.check();
             if (!new File(MODEL).isFile()) throw new IOException("Chinese model missing");
             Class<?> c = Class.forName(BF,true,cl);
             Class<?> cb = Class.forName(CALLBACK,false,cl);
@@ -396,7 +415,7 @@ public final class Probe implements IXposedHookLoadPackage {
                 if(new File(dir,"cancel.request").exists()){
                     complete=false; report.put("cancelled",true); break;
                 }
-                guard.check();
+                guard.check();power.check();
                 long from = wav.samples-wav.remaining;
                 // Scan at most one bounded window, then rewind. Prefer a quiet cut,
                 // but never discard samples or introduce an overlapping input interval.
@@ -422,7 +441,7 @@ public final class Probe implements IXposedHookLoadPackage {
                         return null;
                     });
                     long mark=SystemClock.elapsedRealtime();
-                    guard.check();
+                    guard.check();power.check();
                     int rc;
                     if(engine==null){
                         engine=c.getDeclaredConstructor().newInstance();
@@ -436,7 +455,7 @@ public final class Probe implements IXposedHookLoadPackage {
                         segment.put("engine_reused",true);
                     }
                     segment.put("memory_after_init",memory());
-                    guard.check();
+                    guard.check();power.check();
                     rc=(Integer)start.invoke(engine,"{}",listener);
                     segment.put("start_rc",rc);
                     if(rc!=0)throw new IOException("start rc="+rc);
@@ -445,7 +464,7 @@ public final class Probe implements IXposedHookLoadPackage {
                     long nextSample=mark;
                     int remaining=count,seq=0;
                     while(remaining>0){
-                        guard.check();
+                        guard.check();power.check();
                         if(new File(dir,"cancel.request").exists()){
                             report.put("cancelled",true);
                             throw new IOException("operator cancelled");
@@ -459,11 +478,11 @@ public final class Probe implements IXposedHookLoadPackage {
                     }
                     feedMs=SystemClock.elapsedRealtime()-mark;
                     localPeak=Math.max(localPeak,rssKiB());
-                    guard.check();
+                    guard.check();power.check();
                     rc=(Integer)feed.invoke(engine,new short[16000],++seq);
                     segment.put("tail_rc",rc);
                     if(rc!=0)throw new IOException("tail rc="+rc);
-                    guard.check();
+                    guard.check();power.check();
                     result.inputEnded=true;
                     rc=(Integer)feed.invoke(engine,new short[1600],-1);
                     segment.put("end_rc",rc);
@@ -472,8 +491,8 @@ public final class Probe implements IXposedHookLoadPackage {
                     // Short drain is experimental; do not manufacture success if no final arrives.
                     mark=SystemClock.elapsedRealtime();
                     long drainDeadline=mark+250;
-                    while(SystemClock.elapsedRealtime()<drainDeadline){guard.check();Thread.sleep(25);}
-                    guard.check();
+                    while(SystemClock.elapsedRealtime()<drainDeadline){guard.check();power.check();Thread.sleep(25);}
+                    guard.check();power.check();
                     drainMs=SystemClock.elapsedRealtime()-mark;
                     mark=SystemClock.elapsedRealtime();
                     started=false; // never retry a failed native stop on the same instance
@@ -481,14 +500,16 @@ public final class Probe implements IXposedHookLoadPackage {
                     stopMs=SystemClock.elapsedRealtime()-mark;
                     long deadline=SystemClock.elapsedRealtime()+1500;
                     while(SystemClock.elapsedRealtime()<deadline){
-                        guard.check();
+                        guard.check();power.check();
                         if(result.finalAfterInput && SystemClock.elapsedRealtime()-result.lastCallback>=250)break;
                         Thread.sleep(25);
                     }
-                    guard.check();
+                    guard.check();power.check();
                     if(cancelRequested(dir)){report.put("cancelled",true);throw new IOException("operator cancelled");}
                     localPeak=Math.max(localPeak,rssKiB());
                 } catch(Throwable e) {
+                    if(e instanceof PowerPolicy.Blocked) report.put("power_deferred",true);
+                    if(e instanceof PowerPolicy.Unavailable) report.put("power_unavailable",true);
                     if(e instanceof RecordingBusy) report.put("recording_guard_triggered",true);
                     if(e instanceof RecordingUnknown) report.put("recording_guard_unavailable",true);
                     segment.put("error",e.toString());
@@ -522,10 +543,10 @@ public final class Probe implements IXposedHookLoadPackage {
                 // Fail closed on engine errors; later intervals have not been processed.
                 if(!complete)break;
             }
-            report.put("status",report.optBoolean("recording_guard_triggered",false) ? "recording_guard_stop" : report.optBoolean("recording_guard_unavailable",false) ? "recording_guard_unavailable" : report.optBoolean("cancelled",false) ? "cancelled" : complete && wav.remaining==0 ? "all_segments_confirmed":"incomplete")
+            report.put("status",report.optBoolean("recording_guard_triggered",false) ? "recording_guard_stop" : report.optBoolean("recording_guard_unavailable",false) ? "recording_guard_unavailable" : report.optBoolean("power_deferred",false) ? "power_deferred" : report.optBoolean("power_unavailable",false) ? "power_unavailable" : report.optBoolean("cancelled",false) ? "cancelled" : complete && wav.remaining==0 ? "all_segments_confirmed":"incomplete")
                   .put("processed_audio_ms",(wav.samples-wav.remaining)*1000L/16000);
         } catch(Throwable e){
-            try{report.put("status",e instanceof RecordingBusy?"recording_guard_stop":e instanceof RecordingUnknown?"recording_guard_unavailable":"error").put("error",e.toString());
+            try{report.put("status",e instanceof RecordingBusy?"recording_guard_stop":e instanceof RecordingUnknown?"recording_guard_unavailable":e instanceof PowerPolicy.Blocked?"power_deferred":e instanceof PowerPolicy.Unavailable?"power_unavailable":"error").put("error",e.toString());
                 if(e instanceof RecordingBusy)report.put("recording_guard_triggered",true);
                 if(e instanceof RecordingUnknown)report.put("recording_guard_unavailable",true);}catch(Exception ignored){}
         } finally {
@@ -544,6 +565,14 @@ public final class Probe implements IXposedHookLoadPackage {
                     .put("total_ms",SystemClock.elapsedRealtime()-began);
                 diagnostic("Attempt finished: "+report.optString("status")+", ms="+report.optLong("total_ms"));
             }catch(Exception e){diagnostic("attempt report failed: "+e);}
+            finally{
+                boolean released=power.release();
+                try{report.put("wake_lock_released",released).put("wake_lock_acquisitions",power.acquisitions)
+                    .put("power_signal",power.lastSignal).put("power_samples",power.samples);
+                    if(!released)report.put("attempt_cleanup_ok",false).put("job_destroy_ok",false).put("status","error");
+                }catch(Exception ignored){}
+                diagnostic("Power lease released="+released+" acquisitions="+power.acquisitions+" signal="+power.lastSignal);
+            }
         }
         return report;
     }
