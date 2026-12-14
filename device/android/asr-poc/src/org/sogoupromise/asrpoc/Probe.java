@@ -24,7 +24,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
 
     public Probe() {
-        diagnostic("v0.4 entry constructed");
+        diagnostic("v0.5 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -59,9 +59,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         if (!launcher.isInstance(a)) return;
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v04.txt");
+                        File marker = new File(dir, "ready-v05.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.4 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.5 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File pending = new File(dir, "request.wav");
@@ -100,16 +100,26 @@ public final class Probe implements IXposedHookLoadPackage {
         StringBuilder transcript = new StringBuilder();
         boolean complete = true;
         int processed = 0;
+        Object sharedEngine = null;
+        Method destroyShared = null;
+        boolean destroyed = false;
+        boolean reuse = new File(dir,"reuse-engine").isFile();
         try (Wav wav = new Wav(work)) {
-            report.put("version","0.4-poc").put("audio_ms",wav.samples*1000L/16000)
-                  .put("segments",segments).put("rss_before_kib",baseline);
+            report.put("version","0.5-poc").put("audio_ms",wav.samples*1000L/16000)
+                  .put("segments",segments).put("rss_before_kib",baseline)
+                  .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
+                  .put("memory_before",memory());
             if (!new File(MODEL).isFile()) throw new IOException("Chinese model missing");
             Class<?> c = Class.forName(BF,true,cl);
             Class<?> cb = Class.forName(CALLBACK,false,cl);
             Method init=c.getMethod("init",String.class), start=c.getMethod("start",String.class,cb),
                 feed=c.getMethod("processSoundData",short[].class,int.class),
                 stop=c.getMethod("stop"), destroy=c.getMethod("destroy");
+            destroyShared=destroy;
             while (wav.remaining > 0) {
+                if(new File(dir,"cancel.request").exists()){
+                    complete=false; report.put("cancelled",true); break;
+                }
                 long from = wav.samples-wav.remaining;
                 // Scan at most one bounded window, then rewind. Prefer a quiet cut,
                 // but never discard samples or introduce an overlapping input interval.
@@ -119,8 +129,9 @@ public final class Probe implements IXposedHookLoadPackage {
                 segments.put(segment);
                 diagnostic("segment "+segments.length()+" started; audio_ms="+count*1000L/16000);
                 long segBegan=SystemClock.elapsedRealtime();
-                Object engine=null;
+                Object engine=reuse?sharedEngine:null;
                 boolean started=false, clean=true;
+                segment.put("memory_before",memory());
                 Result result=new Result();
                 long localPeak=rssKiB(), initMs=0, feedMs=0, stopMs=0, drainMs=0;
                 try {
@@ -134,12 +145,19 @@ public final class Probe implements IXposedHookLoadPackage {
                         return null;
                     });
                     long mark=SystemClock.elapsedRealtime();
-                    engine=c.getDeclaredConstructor().newInstance();
-                    int rc=(Integer)init.invoke(engine,new JSONObject().put("service","local")
-                         .put("lang","zh").put("local_butterfly_model_file_path",MODEL).toString());
-                    initMs=SystemClock.elapsedRealtime()-mark;
-                    segment.put("init_rc",rc);
-                    if(rc!=0)throw new IOException("init rc="+rc);
+                    int rc;
+                    if(engine==null){
+                        engine=c.getDeclaredConstructor().newInstance();
+                        if(reuse)sharedEngine=engine;
+                        rc=(Integer)init.invoke(engine,new JSONObject().put("service","local")
+                             .put("lang","zh").put("local_butterfly_model_file_path",MODEL).toString());
+                        initMs=SystemClock.elapsedRealtime()-mark;
+                        segment.put("init_rc",rc).put("engine_reused",false);
+                        if(rc!=0)throw new IOException("init rc="+rc);
+                    } else {
+                        segment.put("engine_reused",true);
+                    }
+                    segment.put("memory_after_init",memory());
                     rc=(Integer)start.invoke(engine,"{}",listener);
                     segment.put("start_rc",rc);
                     if(rc!=0)throw new IOException("start rc="+rc);
@@ -148,6 +166,10 @@ public final class Probe implements IXposedHookLoadPackage {
                     long nextSample=mark;
                     int remaining=count,seq=0;
                     while(remaining>0){
+                        if(new File(dir,"cancel.request").exists()){
+                            report.put("cancelled",true);
+                            throw new IOException("operator cancelled");
+                        }
                         short[] block=wav.read(Math.min(FRAME,remaining));
                         remaining-=block.length;
                         rc=(Integer)feed.invoke(engine,block,++seq);
@@ -184,7 +206,9 @@ public final class Probe implements IXposedHookLoadPackage {
                     complete=false;
                 } finally {
                     if(started && engine!=null)try{stop.invoke(engine);}catch(Throwable e){clean=false;}
-                    if(engine!=null)try{destroy.invoke(engine);}catch(Throwable e){clean=false;}
+                    segment.put("memory_after_stop",memory());
+                    if(!reuse && engine!=null)try{destroy.invoke(engine);}catch(Throwable e){clean=false;}
+                    segment.put("memory_after_segment_cleanup",memory());
                 }
                 synchronized(result){
                     String finalText=result.finalText.toString();
@@ -207,12 +231,19 @@ public final class Probe implements IXposedHookLoadPackage {
                 // Fail closed on engine errors; later intervals have not been processed.
                 if(!complete)break;
             }
-            report.put("status",complete && wav.remaining==0 ? "all_segments_confirmed":"incomplete")
+            report.put("status",report.optBoolean("cancelled",false) ? "cancelled" : complete && wav.remaining==0 ? "all_segments_confirmed":"incomplete")
                   .put("processed_audio_ms",(wav.samples-wav.remaining)*1000L/16000);
         } catch(Throwable e){
             try{report.put("status","error").put("error",e.toString());}catch(Exception ignored){}
         } finally {
             try{
+                report.put("memory_before_job_destroy",memory());
+                if(sharedEngine!=null){
+                    try{destroyShared.invoke(sharedEngine);destroyed=true;}
+                    catch(Throwable e){report.put("status","error").put("destroy_error",e.toString());}
+                }
+                report.put("job_destroy_ok",!reuse||sharedEngine==null||destroyed)
+                    .put("memory_after_job_destroy",memory());
                 report.put("segment_count",processed).put("transcript",transcript.toString())
                     .put("rss_sampled_peak_kib",peak).put("rss_after_kib",rssKiB())
                     .put("total_ms",SystemClock.elapsedRealtime()-began);
@@ -262,6 +293,26 @@ public final class Probe implements IXposedHookLoadPackage {
                 }
             }catch(Exception e){error=true;}
         }
+    }
+
+    private static JSONObject memory() {
+        JSONObject out=new JSONObject();
+        try {
+            out.put("rss_kib",rssKiB())
+                .put("native_alloc_kib",android.os.Debug.getNativeHeapAllocatedSize()/1024)
+                .put("native_size_kib",android.os.Debug.getNativeHeapSize()/1024);
+            try(BufferedReader r=new BufferedReader(new FileReader("/proc/self/status"))){
+                String line;
+                while((line=r.readLine())!=null){
+                    if(line.startsWith("RssAnon:")||line.startsWith("RssFile:")||
+                        line.startsWith("VmSwap:")||line.startsWith("VmHWM:")){
+                        String[] parts=line.trim().split("\\s+");
+                        out.put(parts[0].replace(":","")+"_kib",Long.parseLong(parts[1]));
+                    }
+                }
+            }
+        }catch(Exception ignored){}
+        return out;
     }
 
     private static long rssKiB(){
