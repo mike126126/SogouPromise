@@ -22,8 +22,7 @@ command -v python3 >/dev/null
 remote "test -d $Q/inbox && test -d $Q/jobs && test ! -e $DIR/test-oem-state && test ! -e $DIR/test-auto-resume"
 MINUTES_TEST="${1:-10}"
 case "$MINUTES_TEST" in 10) SEQ=000000000005;; 30) SEQ=000000000006;; 60) SEQ=000000000007;; *) echo "Use 10, 30 or 60 minutes"; exit 1;; esac
-TARGET_MS=$((MINUTES_TEST*60000))
-CUT_MS=$((TARGET_MS/2))
+
 remote "cat $Q/queue-status.json" > "$TMP/previous.json"
 python3 - "$TMP/previous.json" <<'PY'
 import json,sys
@@ -55,6 +54,87 @@ DEVICE
 }
 echo "===== Check recording idle before upgrade ====="
 check_idle
+echo "===== Select real historical OEM recording ====="
+remote "cat $DIR/result.json" > "$TMP/baseline.json"
+python3 - "$TMP" "$ADB" "$MINUTES_TEST" <<'PY'
+import json,re,struct,subprocess,sys
+from pathlib import Path
+p=Path(sys.argv[1]); adb=sys.argv[2]; minutes=int(sys.argv[3])
+low=minutes*60
+high={10:20,30:45,60:90}[minutes]*60
+preferred={10:12,30:35,60:65}[minutes]*60
+base=json.loads((p/'baseline.json').read_text())
+assert base['status']=='all_segments_confirmed' and base['audio_ms']==252380
+paths=subprocess.check_output([adb,'shell','-n',"find /storage/emulated/0/ -type f -iname '*.wav'"],text=True).splitlines()
+pattern=re.compile(r'/storage/emulated/0/\d{4}\.\d{2}/\d{2}\.\d{2}/\d{8}_\d{6}_[A-Za-z0-9_-]+\.wav',re.I)
+paths=sorted({x.strip() for x in paths if pattern.fullmatch(x.strip())},reverse=True)
+print('OEM date-directory WAV files:',len(paths),flush=True)
+def header_duration(h):
+    if len(h)<12 or h[:4]!=b'RIFF' or h[8:12]!=b'WAVE':return None
+    at=12; rate=None
+    while at+8<=len(h):
+        tag,n=struct.unpack_from('<4sI',h,at); off=at+8
+        if tag==b'fmt ' and n>=16 and off+16<=len(h):
+            enc,channels,hz,byte_rate,align,bits=struct.unpack_from('<HHIIHH',h,off)
+            if enc not in (1,3,65534) or not byte_rate:return None
+            rate=byte_rate
+        if tag==b'data':return n/rate if rate else None
+        at=off+n+(n&1)
+    return None
+def pcm_samples(path):
+    size=path.stat().st_size
+    with path.open('rb') as f:
+        h=f.read(12)
+        assert h[:4]==b'RIFF' and h[8:12]==b'WAVE'
+        limit=8+struct.unpack_from('<I',h,4)[0]
+        assert limit<=size
+        fmt=None; data=None
+        while f.tell()+8<=limit:
+            tag,n=struct.unpack('<4sI',f.read(8)); off=f.tell()
+            assert off+n+(n&1)<=limit
+            if tag==b'fmt ':
+                assert n>=16 and fmt is None
+                fmt=struct.unpack('<HHIIHH',f.read(16))
+            elif tag==b'data':
+                assert data is None
+                data=n
+            f.seek(off+n+(n&1))
+        assert fmt==(1,1,16000,32000,2,16) and data and data%2==0
+        return data//2
+candidates=[]
+for name in paths:
+    try:
+        h=subprocess.check_output([adb,'exec-out','head','-c','65536',name],stderr=subprocess.DEVNULL,timeout=10)
+        d=header_duration(h)
+        if d is not None and low-1<=d<=high+1:
+            candidates.append((abs(d-preferred),name,d))
+    except (OSError,subprocess.SubprocessError,ValueError,struct.error):
+        continue
+print('Matching header candidates:',len(candidates),flush=True)
+for _,name,d in sorted(candidates):
+    src=p/'source.wav'; out=p/'long.wav'
+    for f in (src,out):
+        if f.exists():f.unlink()
+    try:
+        print('Selected candidate:',name,'header_seconds=',round(d,3),flush=True)
+        subprocess.run([adb,'pull',name,str(src)],check=True)
+        subprocess.run(['/usr/bin/afconvert','-f','WAVE','-d','LEI16@16000','-c','1',str(src),str(out)],check=True)
+        samples=pcm_samples(out)
+        if not low*16000<=samples<=high*16000:raise ValueError('Converted duration outside target range')
+        (p/'selection.json').write_text(json.dumps({'source':name,'samples':samples,'audio_ms':samples*1000//16000}))
+        print('PASS: real recording, seconds=',samples/16000,'samples=',samples,flush=True)
+        break
+    except (OSError,subprocess.SubprocessError,ValueError,AssertionError,struct.error) as e:
+        print('Candidate rejected:',e,flush=True)
+else:
+    sys.exit('FAIL: no matching real OEM WAV; no synthetic fallback or device changes')
+PY
+TARGET_SAMPLES=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["samples"])' "$TMP/selection.json")
+TARGET_MS=$((TARGET_SAMPLES/16))
+CUT_MS=$((TARGET_MS/2))
+echo "PASS: actual duration $TARGET_MS ms, $TARGET_SAMPLES samples"
+HASH=$(shasum -a 256 "$TMP/long.wav" | awk '{print $1}')
+remote "set -e; for f in $Q/jobs/*-$HASH $Q/duplicates/*-$HASH; do test ! -e \"\$f\"; done"
 echo "===== Upgrade without uninstall ====="
 "$ADB" install -r "$HERE/SogouPromise-ASR-Probe.apk"
 "$ADB" shell -n dumpsys package "$PKG" | grep 'versionName=0.12-poc'
@@ -62,34 +142,6 @@ APK="$("$ADB" shell -n pm path "$PKG" | tr -d '\r' | sed -n 's/^package://p' | h
 [[ "$APK" =~ ^/data/app/[a-zA-Z0-9._/+=-]+/base\.apk$ ]]
 echo "===== Enable and validate LSPosed scope ====="
 "$ADB" shell -n "su -c 'CLASSPATH=$APK app_process /system/bin org.sogoupromise.asrpoc.ScopeTool $APK $OEM'"
-echo "===== Prepare bounded long-audio fixture ====="
-remote "cat $DIR/working.wav" > "$TMP/source.wav"
-remote "cat $DIR/result.json" > "$TMP/baseline.json"
-python3 - "$TMP" "$TARGET_MS" <<'PY'
-import json,sys,struct,wave,hashlib
-from pathlib import Path
-p=Path(sys.argv[1]); ms=int(sys.argv[2])
-r=json.loads((p/'baseline.json').read_text())
-raw=(p/'source.wav').read_bytes()
-assert r['status']=='all_segments_confirmed' and r['audio_ms']==252380
-assert hashlib.sha256(raw).hexdigest()==r['input_sha256']
-assert raw[:4]==b'RIFF' and raw[8:12]==b'WAVE'
-at=12; data=None; fmt=None
-while at+8<=len(raw):
-    tag,n=struct.unpack_from('<4sI',raw,at)
-    off=at+8; assert off+n<=len(raw)
-    if tag==b'fmt ': fmt=struct.unpack_from('<HHIIHH',raw,off)
-    if tag==b'data': data=raw[off:off+n]
-    at=off+n+(n&1)
-assert fmt==(1,1,16000,32000,2,16) and len(data)==252380*32
-with wave.open(str(p/'long.wav'),'wb') as w:
-    w.setparams((1,2,16000,ms*16,'NONE','not compressed'))
-    remaining=ms*32
-    while remaining:
-        n=min(remaining,len(data)); w.writeframesraw(data[:n]); remaining-=n
-print('PASS: repeated real speech fixture, duration_ms=',ms)
-PY
-HASH=$(shasum -a 256 "$TMP/long.wav" | awk '{print $1}')
 JOB="$Q/jobs/$SEQ-$HASH"
 echo "===== Upload as shell user (private staging) ====="
 "$ADB" shell -n "umask 077; mkdir $R && test -w $R"
@@ -142,7 +194,7 @@ try:
 except Exception: print(0)
 PY
 }
-LIMIT=$((MINUTES_TEST*60*3/10+30))
+LIMIT=$((TARGET_MS/1000*3/10+30))
 FIRST=0
 for i in $(seq 1 "$LIMIT"); do
   if remote "test -s $JOB/result.json"; then echo "FAIL: unexpected terminal result"; exit 1; fi
@@ -162,12 +214,12 @@ sleep 1
 remote "set -e
 test ! -e $JOB/result.json
 if test -f $JOB/checkpoint.json.bak; then cat $JOB/checkpoint.json.bak; else cat $JOB/checkpoint.json; fi" > "$TMP/checkpoint.json"
-COUNT=$(python3 - "$TMP/checkpoint.json" "$HASH" "$CUT_MS" "$TARGET_MS" <<'PY'
+COUNT=$(python3 - "$TMP/checkpoint.json" "$HASH" "$CUT_MS" "$TARGET_SAMPLES" <<'PY'
 import sys,json
 c=json.load(open(sys.argv[1]))
 assert c['schema']==2 and c['sha256']==sys.argv[2]
-assert int(sys.argv[3])*16<=c['next_sample']<int(sys.argv[4])*16
-assert c['samples']==int(sys.argv[4])*16 and c['segment_count']>0
+assert int(sys.argv[3])*16<=c['next_sample']<int(sys.argv[4])
+assert c['samples']==int(sys.argv[4]) and c['segment_count']>0
 print(c['segment_count'])
 PY
 )
@@ -195,10 +247,10 @@ PID2=$("$ADB" shell -n pidof "$OEM" | tr -d '\r')
 remote "cat $JOB/result.json" > "$TMP/final.json"
 remote "cat $JOB/checkpoint.json" > "$TMP/final-checkpoint.json"
 remote "cat $DIR/result.json" > "$TMP/baseline-after.json"
-python3 - "$TMP" "$TARGET_MS" "$HASH" <<'PY'
+python3 - "$TMP" "$TARGET_MS" "$HASH" "$TARGET_SAMPLES" <<'PY'
 import json,sys
 from pathlib import Path
-p=Path(sys.argv[1]); ms=int(sys.argv[2]); h=sys.argv[3]
+p=Path(sys.argv[1]); ms=int(sys.argv[2]); h=sys.argv[3]; samples=int(sys.argv[4])
 def load(n):return json.loads((p/n).read_text())
 base=load('previous.json'); q=load('status.json'); c=load('checkpoint.json'); r=load('final.json'); f=load('final-checkpoint.json')
 assert (p/'baseline.json').read_bytes()==(p/'baseline-after.json').read_bytes()
@@ -215,7 +267,7 @@ pos=0
 for s in r['segments']:
     assert s['confirmed'] and s['cleanup_ok'] and s['start_sample']==pos and s['end_sample']>pos
     pos=s['end_sample']
-assert pos==ms*16==f['next_sample'] and f['schema']==2 and f['segment_count']==len(r['segments'])
+assert pos==samples==f['next_sample'] and f['schema']==2 and f['segment_count']==len(r['segments'])
 a=r['last_attempt']
 print('duration_ms=',ms,'recovered_from_ms=',r['recovered_from_ms'],'segments=',len(r['segments']))
 print('checkpoint_schema=',f['schema'],'manifest_bytes=',(p/'final-checkpoint.json').stat().st_size)
