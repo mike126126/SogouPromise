@@ -59,6 +59,8 @@ final class PowerPolicy {
         PowerManager.WakeLock lock;
         long renewAt;
         int acquisitions;
+        final org.json.JSONArray samples=new org.json.JSONArray();
+        long sampleAt;
         String lastSignal="not_checked";
         Lease(Context c){context=c;}
         void check()throws IOException{
@@ -67,6 +69,15 @@ final class PowerPolicy {
             lastSignal=s.reason.isEmpty()?"allowed":s.reason;
             if(!s.reason.isEmpty())throw new Blocked(s.reason+" percent="+s.percent+" temperature_deci_c="+s.temperature+" plugged="+s.plugged);
             long now=SystemClock.elapsedRealtime();
+            if(now>=sampleAt){
+                sampleAt=now+15000L;
+                try{
+                    PowerManager pm=(PowerManager)context.getSystemService(Context.POWER_SERVICE);
+                    samples.put(new org.json.JSONObject().put("elapsed_ms",now).put("percent",s.percent)
+                        .put("plugged",s.plugged).put("temperature_deci_c",s.temperature)
+                        .put("interactive",pm!=null&&pm.isInteractive()));
+                }catch(Exception ignored){}
+            }
             if(lock!=null&&now<renewAt&&lock.isHeld())return;
             try{
                 if(lock==null){
