@@ -138,7 +138,8 @@ public final class Probe implements IXposedHookLoadPackage {
             long end=segment.getLong("end_sample");
             if(!segment.getBoolean("confirmed")||segment.getLong("start_sample")!=next||
                 end<=next||end>samples)throw new IOException("Noncontiguous checkpoint");
-            confirmed.put(segment);next=end;save();
+            confirmed.put(segment);next=end;
+            try{save();}catch(Exception e){confirmed.remove(confirmed.length()-1);next=segment.getLong("start_sample");throw e;}
         }
         String transcript()throws Exception{
             StringBuilder out=new StringBuilder();
@@ -162,8 +163,10 @@ public final class Probe implements IXposedHookLoadPackage {
     private static void writeAtomic(File file,JSONObject data)throws Exception{
         android.util.AtomicFile atomic=new android.util.AtomicFile(file);
         FileOutputStream out=atomic.startWrite();
-        try{out.write(data.toString(2).getBytes("UTF-8"));atomic.finishWrite(out);}
-        catch(Throwable e){atomic.failWrite(out);throw e;}
+        byte[] bytes=data.toString(2).getBytes("UTF-8");
+        try{out.write(bytes);out.getFD().sync();atomic.finishWrite(out);}
+        catch(Exception e){atomic.failWrite(out);throw e;}
+        if(!java.util.Arrays.equals(bytes,atomic.readFully()))throw new IOException("Atomic file verification failed: "+file.getName());
     }
     private static boolean cancelRequested(File dir){return new File(dir,"cancel.request").exists();}
     private static void progress(File dir,Checkpoint cp,String status)throws Exception{
@@ -253,7 +256,7 @@ public final class Probe implements IXposedHookLoadPackage {
         try (Wav wav = new Wav(work)) {
             wav.seekSample(cp.next);
             report.put("version","0.8-poc").put("audio_ms",wav.samples*1000L/16000)
-                  .put("segments",segments).put("rss_before_kib",baseline)
+                  .put("segments",segments).put("attempt_start_ms",cp.next*1000/16000).put("rss_before_kib",baseline)
                   .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
                   .put("memory_before",memory()).put("recording_guard","android_and_alsa_capture_poll");
             if(wav.remaining==0){report.put("status","all_segments_confirmed").put("processed_audio_ms",wav.samples*1000/16000);return report;}
