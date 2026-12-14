@@ -24,7 +24,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
 
     public Probe() {
-        diagnostic("v0.9 entry constructed");
+        diagnostic("v0.10 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -57,11 +57,12 @@ public final class Probe implements IXposedHookLoadPackage {
                     try {
                         Activity a = (Activity) h.thisObject;
                         if (!launcher.isInstance(a)) return;
+                        OemRecordingState.attach(a);
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v09.txt");
+                        File marker = new File(dir, "ready-v10.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.9 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.10 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         if(StateProbe.startIfRequested(a,dir))return;
@@ -183,10 +184,10 @@ public final class Probe implements IXposedHookLoadPackage {
         try{
             cp=new Checkpoint(dir,work);
             long initial=cp.next;
-            boolean autoResume=false; // disabled until paused-session detection is validated
-            // Auto-resume is opt-in until OEM pause/save behavior is verified.
+            boolean autoResume="com.sogou.iot.dolphin.launcher".equals(context.getPackageName()) && new File(dir,"test-auto-resume").isFile();
+            // Auto-resume is opt-in for the E2 three-layer validation.
             // No engine is retained while waiting; no wake lock is acquired.
-            long waitDeadline=SystemClock.elapsedRealtime()+10*60*1000L;
+            JSONArray waitEvents=new JSONArray();
             while(true){
                 if(cancelRequested(dir)){last=new JSONObject().put("status","cancelled");break;}
                 progress(dir,cp,"running");
@@ -201,27 +202,40 @@ public final class Probe implements IXposedHookLoadPackage {
                 progress(dir,cp,"waiting_for_idle");
                 RecordingGuard guard=new RecordingGuard((android.media.AudioManager)context.getSystemService(android.content.Context.AUDIO_SERVICE),context.getPackageName());
                 guard.discover();
+                long waitDeadline=SystemClock.elapsedRealtime()+10*60*1000L;
                 long idleSince=-1;
                 boolean ready=false;
+                String previousSignal="";
                 while(SystemClock.elapsedRealtime()<waitDeadline&&!cancelRequested(dir)){
-                    long now=SystemClock.elapsedRealtime();
                     try{
                         guard.check();
+                        long now=SystemClock.elapsedRealtime();
                         if(idleSince<0)idleSince=now;
-                        if(now-idleSince>=6000){ready=true;break;}
-                    }catch(RecordingBusy busy){idleSince=-1;}
+                        if(now-idleSince>=6000)ready=true;
+                    }catch(RecordingBusy|RecordingUnknown blocked){idleSince=-1;}
+                    if(!previousSignal.equals(guard.lastSignal)){
+                        previousSignal=guard.lastSignal;
+                        JSONObject event=new JSONObject().put("elapsed_ms",SystemClock.elapsedRealtime()-began)
+                            .put("signal",previousSignal).put("confirmed_audio_ms",cp.next*1000/16000);
+                        waitEvents.put(event);
+                        writeAtomic(new File(dir,"progress.json"),new JSONObject().put("status","waiting_for_idle")
+                            .put("confirmed_audio_ms",cp.next*1000/16000).put("audio_ms",cp.samples*1000/16000)
+                            .put("interruptions",cp.interruptions).put("guard_last_signal",previousSignal));
+                        diagnostic("resume wait: "+previousSignal);
+                    }
+                    if(ready)break;
                     Thread.sleep(2000);
                 }
                 if(!ready){last=new JSONObject().put("status",cancelRequested(dir)?"cancelled":"resume_wait_timeout");break;}
                 diagnostic("capture idle; resuming from checkpoint_ms="+cp.next*1000/16000);
             }
-            JSONObject finalReport=new JSONObject().put("version","0.9-poc")
+            JSONObject finalReport=new JSONObject().put("version","0.10-poc")
                 .put("status",last.optString("status","error")).put("audio_ms",cp.samples*1000/16000)
                 .put("confirmed_audio_ms",cp.next*1000/16000).put("segments",cp.confirmed)
                 .put("segment_count",cp.confirmed.length()).put("transcript",cp.transcript())
                 .put("input_sha256",cp.fingerprint).put("recovered_from_ms",initial*1000/16000)
                 .put("interruptions",cp.interruptions).put("auto_resume_test_enabled",autoResume)
-                .put("attempts",attempts).put("last_attempt",last)
+                .put("wait_events",waitEvents).put("attempts",attempts).put("last_attempt",last)
                 .put("total_ms",SystemClock.elapsedRealtime()-began);
             writeAtomic(new File(dir,"result.json"),finalReport);
             progress(dir,cp,finalReport.getString("status"));
@@ -229,7 +243,7 @@ public final class Probe implements IXposedHookLoadPackage {
         }catch(Throwable e){
             diagnostic("Job error: "+e);
             try{
-                JSONObject failure=new JSONObject().put("version","0.9-poc").put("status","error")
+                JSONObject failure=new JSONObject().put("version","0.10-poc").put("status","error")
                     .put("error",e.toString()).put("attempts",attempts);
                 if(cp!=null)failure.put("confirmed_audio_ms",cp.next*1000/16000)
                     .put("segments",cp.confirmed).put("transcript",cp.transcript());
@@ -256,10 +270,10 @@ public final class Probe implements IXposedHookLoadPackage {
         long confirmedAudioMs=cp.next*1000/16000;
         try (Wav wav = new Wav(work)) {
             wav.seekSample(cp.next);
-            report.put("version","0.9-poc").put("audio_ms",wav.samples*1000L/16000)
+            report.put("version","0.10-poc").put("audio_ms",wav.samples*1000L/16000)
                   .put("segments",segments).put("attempt_start_ms",cp.next*1000/16000).put("rss_before_kib",baseline)
                   .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
-                  .put("memory_before",memory()).put("recording_guard","android_and_alsa_capture_poll");
+                  .put("memory_before",memory()).put("recording_guard","oem_android_and_alsa_capture_poll");
             if(wav.remaining==0){report.put("status","all_segments_confirmed").put("processed_audio_ms",wav.samples*1000/16000);return report;}
             guard.discover();
             report.put("alsa_capture_paths",new JSONArray(guard.paths));
@@ -478,6 +492,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final class RecordingGuard {
         final android.media.AudioManager audio;
         final String pkg;
+        final OemRecordingState oem=new OemRecordingState();
         final java.util.ArrayList<String> paths=new java.util.ArrayList<>();
         long checks;
         String lastSignal="not_checked";
@@ -515,6 +530,12 @@ public final class Probe implements IXposedHookLoadPackage {
         }
         void check() throws IOException {
             checks++;
+            OemRecordingState.Snapshot snapshot;
+            try{snapshot=oem.read();}catch(IOException e){throw unknown("OEM session state unavailable: "+e.getMessage(),e);}
+            if(!snapshot.idle()){
+                lastSignal=snapshot.signal();
+                throw new RecordingBusy("OEM recording session not idle: "+lastSignal);
+            }
             if(audio==null)throw unknown("Android recording service unavailable",null);
             try{
                 java.util.List<android.media.AudioRecordingConfiguration> active=audio.getActiveRecordingConfigurations();
@@ -541,7 +562,7 @@ public final class Probe implements IXposedHookLoadPackage {
                 }
                 throw unknown("Unrecognized PCM status: "+path+" "+state,null);
             }
-            lastSignal="all_capture_closed";
+            lastSignal="all_three_layers_idle";
         }
     }
 
