@@ -114,7 +114,7 @@ if [[ "$MODE" == install ]]; then
     sleep 10
   done
 fi
-echo "===== Read-only verification (no audio or transcripts copied to Mac) ====="
+echo "===== Read-only verification (no audio transfer; result JSON parsed without displaying transcript) ====="
 python3 - "$ADB" "$Q" "$TMP/report.json" <<'PY'
 import json,re,subprocess,sys
 adb,q,report=sys.argv[1:]
@@ -127,7 +127,7 @@ good=True
 for x in r['records']:
     seq=x['queue_sequence'];sha=x['normalized_sha256'];source=x['source_path']
     assert re.fullmatch(r'\d{12}',seq) and re.fullmatch(r'[a-f0-9]{64}',sha)
-    assert re.fullmatch(r'/storage/emulated/0/\d{4}\.\d{2}/\d{2}\.\d{2}/\d{8}_\d{6}_[A-Za-z0-9_-]+\.[wW][aA][vV]',source) or re.fullmatch(r'/mnt/shell/emulated/0/\d{4}\.\d{2}/\d{2}\.\d{2}/\d{8}_\d{6}_[A-Za-z0-9_-]+\.[wW][aA][vV]',source)
+    assert re.fullmatch(r'/(?:storage/emulated/0|mnt/shell/emulated/0|mnt/runtime/(?:default|read|write)/emulated/0|data/media/0)/\d{4}\.\d{2}/\d{2}\.\d{2}/\d{8}_\d{6}_[A-Za-z0-9_-]+\.[wW][aA][vV]',source)
     job=q+'/jobs/'+seq+'-'+sha
     src_hash=remote('sha256sum '+source).split()[0]
     assert src_hash==x['source_sha256'],'Original recording hash changed'
