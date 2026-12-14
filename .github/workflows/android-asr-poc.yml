@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   build:
+    if: github.ref == 'refs/heads/develop/android-asr-poc'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -90,11 +91,27 @@ jobs:
           cp dex/classes.dex staging/
           (cd staging && zip -q ../unsigned.apk classes.dex assets/xposed_init)
           "$BT/zipalign" -p -f 4 unsigned.apk aligned.apk
-          keytool -genkeypair -keystore debug.jks -storepass android -keypass android -alias probe -keyalg RSA -keysize 2048 -validity 365 -dname 'CN=SogouPromise experimental build'
+          cp aligned.apk "$RUNNER_TEMP/sogoupromise-asr-aligned.apk"
+      - name: Sign with persistent experimental key
+        shell: bash
+        env:
+          ASR_SIGNING_KEY_B64: ${{ secrets.ASR_SIGNING_KEY_B64 }}
+          ASR_SIGNING_PASSWORD: ${{ secrets.ASR_SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${ASR_SIGNING_KEY_B64:?Persistent signing key has not been configured}"
+          : "${ASR_SIGNING_PASSWORD:?Persistent signing password has not been configured}"
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Android SDK missing}}"
+          BT="$SDK/build-tools/35.0.0"
+          W="$(mktemp -d)"
+          trap 'rm -rf "$W"; rm -f "$RUNNER_TEMP/sogoupromise-asr-aligned.apk"' EXIT
+          printf '%s' "$ASR_SIGNING_KEY_B64" | base64 --decode > "$W/probe.p12"
+          unset ASR_SIGNING_KEY_B64
           mkdir -p "$GITHUB_WORKSPACE/asr-output"
           APK="$GITHUB_WORKSPACE/asr-output/SogouPromise-ASR-Probe.apk"
-          "$BT/apksigner" sign --ks debug.jks --ks-pass pass:android --key-pass pass:android --out "$APK" aligned.apk
-          "$BT/apksigner" verify --verbose "$APK"
+          "$BT/apksigner" sign --ks "$W/probe.p12" --ks-type PKCS12 --ks-key-alias probe --ks-pass env:ASR_SIGNING_PASSWORD --key-pass env:ASR_SIGNING_PASSWORD --out "$APK" "$RUNNER_TEMP/sogoupromise-asr-aligned.apk"
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee "$GITHUB_WORKSPACE/asr-output/SIGNER.txt"
           "$BT/aapt2" dump badging "$APK"
           (cd "$GITHUB_WORKSPACE/asr-output" && sha256sum SogouPromise-ASR-Probe.apk > SHA256SUMS)
       - uses: actions/upload-artifact@v4
