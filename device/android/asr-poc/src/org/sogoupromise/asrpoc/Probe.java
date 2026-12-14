@@ -24,7 +24,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
 
     public Probe() {
-        diagnostic("v0.3 entry constructed");
+        diagnostic("v0.4 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -59,9 +59,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         if (!launcher.isInstance(a)) return;
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v03.txt");
+                        File marker = new File(dir, "ready-v04.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.3 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.4 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File pending = new File(dir, "request.wav");
@@ -86,165 +86,191 @@ public final class Probe implements IXposedHookLoadPackage {
         }
     }
 
+    // Deliberately limited to five minutes in this experimental build.
+    private static final long MAX_SAMPLES = 300L * 16000;
+    private static final int SEGMENT_SAMPLES = 25 * 16000;
+    private static final int MIN_SEGMENT = 20 * 16000;
+    private static final int FRAME = 3200;
+
     private static void runProbe(ClassLoader cl, File dir, File work) {
         JSONObject report = new JSONObject();
+        JSONArray segments = new JSONArray();
         long began = SystemClock.elapsedRealtime();
-        Object engine = null;
-        Method stop = null, destroy = null;
-        boolean started = false;
-        boolean clean = true;
+        long baseline = rssKiB(), peak = baseline;
+        StringBuilder transcript = new StringBuilder();
+        boolean complete = true;
+        int processed = 0;
         try (Wav wav = new Wav(work)) {
-            report.put("audio_ms", wav.samples * 1000L / 16000);
+            report.put("version","0.4-poc").put("audio_ms",wav.samples*1000L/16000)
+                  .put("segments",segments).put("rss_before_kib",baseline);
             if (!new File(MODEL).isFile()) throw new IOException("Chinese model missing");
-            Class<?> c = Class.forName(BF, true, cl);
-            Class<?> cb = Class.forName(CALLBACK, false, cl);
-            Method init = c.getMethod("init", String.class);
-            Method start = c.getMethod("start", String.class, cb);
-            Method feed = c.getMethod("processSoundData", short[].class, int.class);
-            stop = c.getMethod("stop");
-            destroy = c.getMethod("destroy");
-            final JSONArray events = new JSONArray();
-            final Object lock = new Object();
-            final JSONArray rawCallbacks = new JSONArray();
-            final java.util.concurrent.atomic.AtomicLong lastCallback = new java.util.concurrent.atomic.AtomicLong(0);
-            final AtomicBoolean inputEnded = new AtomicBoolean(false);
-            final AtomicBoolean breakAfterInput = new AtomicBoolean(false);
-            final AtomicBoolean anyBreak = new AtomicBoolean(false);
-            final java.util.concurrent.atomic.AtomicReference<String> phase =
-                new java.util.concurrent.atomic.AtomicReference<>("input");
-            Object listener = Proxy.newProxyInstance(cl, new Class<?>[]{cb}, (proxy, method, args) -> {
-                String name = method.getName();
-                if ("hashCode".equals(name)) return System.identityHashCode(proxy);
-                if ("equals".equals(name)) return proxy == args[0];
-                if ("toString".equals(name)) return "SogouASRProbeCallback";
-                if ("onAsrResult".equals(name) && args != null && args.length == 1) {
-                    try {
-                        String raw = String.valueOf(args[0]);
-                        lastCallback.set(SystemClock.elapsedRealtime());
-                        synchronized (lock) {
-                            if (rawCallbacks.length() < 128) {
-                                rawCallbacks.put(new JSONObject()
-                                    .put("at_ms", SystemClock.elapsedRealtime()-began)
-                                    .put("phase", phase.get()).put("json", raw));
-                            }
-                        }
-                        JSONObject result = new JSONObject(raw);
-                        JSONArray rows = result.optJSONArray("result");
-                        if (rows != null) synchronized (lock) {
-                            for (int i=0;i<rows.length();i++) {
-                                JSONObject row = rows.optJSONObject(i);
-                                if (row == null) continue;
-                                String value = row.optString("text", "");
-                                boolean done = row.optBoolean("isbreak", false)
-                                    || row.optInt("isbreak", 0) == 1
-                                    || "1".equals(row.optString("isbreak"));
-                                if (events.length() < 512) events.put(new JSONObject()
-                                    .put("text",value).put("break",done)
-                                    .put("at_ms",SystemClock.elapsedRealtime()-began));
-                                if (done) {
-                                    anyBreak.set(true);
-                                    if (inputEnded.get()) breakAfterInput.set(true);
-                                }
-                            }
-                        }
-                    } catch (Exception ignored) { Log.w(TAG, "Unrecognized callback format"); }
-                }
-                return null;
-            });
-            long mark = SystemClock.elapsedRealtime();
-            engine = c.getDeclaredConstructor().newInstance();
-            int initRc = (Integer)init.invoke(engine, new JSONObject().put("service","local")
-                .put("lang","zh").put("local_butterfly_model_file_path",MODEL).toString());
-            report.put("init_ms",SystemClock.elapsedRealtime()-mark).put("init_rc",initRc);
-            if (initRc != 0) throw new IOException("init failed: "+initRc);
-            mark = SystemClock.elapsedRealtime();
-            int startRc = (Integer)start.invoke(engine, "{}",listener);
-            report.put("start_rc",startRc).put("start_ms",SystemClock.elapsedRealtime()-mark);
-            if (startRc != 0) throw new IOException("start failed: "+startRc);
-            started = true;
-            mark = SystemClock.elapsedRealtime();
-            int seq = 0;
-            JSONArray codes = new JSONArray();
+            Class<?> c = Class.forName(BF,true,cl);
+            Class<?> cb = Class.forName(CALLBACK,false,cl);
+            Method init=c.getMethod("init",String.class), start=c.getMethod("start",String.class,cb),
+                feed=c.getMethod("processSoundData",short[].class,int.class),
+                stop=c.getMethod("stop"), destroy=c.getMethod("destroy");
             while (wav.remaining > 0) {
-                short[] block = wav.read(3200);
-                int rc = (Integer)feed.invoke(engine,block,++seq);
-                if (rc != 0 && codes.length() < 20) codes.put(rc);
-            }
-            report.put("feed_ms",SystemClock.elapsedRealtime()-mark).put("blocks",seq)
-                  .put("nonzero_feed_codes",codes);
-            mark = SystemClock.elapsedRealtime();
-            // Keep the same 3200-sample blocks for a comparable benchmark.
-            phase.set("tail");
-            report.put("tail_rc", (Integer)feed.invoke(engine,new short[16000],++seq));
-            inputEnded.set(true);
-            phase.set("end_packet");
-            report.put("end_rc", (Integer)feed.invoke(engine,new short[1600],-1));
-            long sentEnd = SystemClock.elapsedRealtime();
-            phase.set("drain");
-            // Bounded callback drain. Silence is not a final result.
-            while (SystemClock.elapsedRealtime()-sentEnd < 2000) {
-                long now = SystemClock.elapsedRealtime();
-                if (now-sentEnd >= 250 && breakAfterInput.get() &&
-                    now-lastCallback.get() >= 250) break;
-                Thread.sleep(25);
-            }
-            report.put("drain_ms", SystemClock.elapsedRealtime()-sentEnd);
-            // Observe any callbacks issued during stop, rather than snapshotting before stop.
-            phase.set("stop");
-            long stopAt = SystemClock.elapsedRealtime();
-            try {
-                stop.invoke(engine);
-                started = false;
-            } catch (Throwable e) {
-                clean=false;
-                throw e;
-            }
-            report.put("stop_ms",SystemClock.elapsedRealtime()-stopAt);
-            phase.set("post_stop");
-            long postStop=SystemClock.elapsedRealtime();
-            while (SystemClock.elapsedRealtime()-postStop < 750) {
-                long now=SystemClock.elapsedRealtime();
-                if (now-postStop >= 250 && now-lastCallback.get() >= 250) break;
-                Thread.sleep(25);
-            }
-            report.put("post_stop_ms",SystemClock.elapsedRealtime()-postStop);
-            report.put("final_wait_ms",SystemClock.elapsedRealtime()-mark)
-                  .put("break_seen",anyBreak.get())
-                  .put("break_after_input",breakAfterInput.get());
-            synchronized (lock) {
-                report.put("events",new JSONArray(events.toString()))
-                      .put("raw_callbacks",new JSONArray(rawCallbacks.toString()))
-                      .put("raw_callbacks_capped",rawCallbacks.length()>=128);
-                String latest="";
-                for (int i=0;i<events.length();i++) {
-                    JSONObject event=events.getJSONObject(i);
-                    String value=event.optString("text","");
-                    if (!value.isEmpty()) latest=value;
+                long from = wav.samples-wav.remaining;
+                // Scan at most one bounded window, then rewind. Prefer a quiet cut,
+                // but never discard samples or introduce an overlapping input interval.
+                int count=wav.chooseSegment();
+                JSONObject segment=new JSONObject().put("start_ms",from*1000L/16000)
+                    .put("end_ms",(from+count)*1000L/16000);
+                segments.put(segment);
+                diagnostic("segment "+segments.length()+" started; audio_ms="+count*1000L/16000);
+                long segBegan=SystemClock.elapsedRealtime();
+                Object engine=null;
+                boolean started=false, clean=true;
+                Result result=new Result();
+                long localPeak=rssKiB(), initMs=0, feedMs=0, stopMs=0, drainMs=0;
+                try {
+                    Object listener=Proxy.newProxyInstance(cl,new Class<?>[]{cb},(proxy,method,args)->{
+                        String name=method.getName();
+                        if("hashCode".equals(name)) return System.identityHashCode(proxy);
+                        if("equals".equals(name)) return proxy==args[0];
+                        if("toString".equals(name)) return "SogouASRProbeCallback";
+                        if("onAsrResult".equals(name)&&args!=null&&args.length==1)
+                            result.accept(String.valueOf(args[0]));
+                        return null;
+                    });
+                    long mark=SystemClock.elapsedRealtime();
+                    engine=c.getDeclaredConstructor().newInstance();
+                    int rc=(Integer)init.invoke(engine,new JSONObject().put("service","local")
+                         .put("lang","zh").put("local_butterfly_model_file_path",MODEL).toString());
+                    initMs=SystemClock.elapsedRealtime()-mark;
+                    segment.put("init_rc",rc);
+                    if(rc!=0)throw new IOException("init rc="+rc);
+                    rc=(Integer)start.invoke(engine,"{}",listener);
+                    segment.put("start_rc",rc);
+                    if(rc!=0)throw new IOException("start rc="+rc);
+                    started=true;
+                    mark=SystemClock.elapsedRealtime();
+                    long nextSample=mark;
+                    int remaining=count,seq=0;
+                    while(remaining>0){
+                        short[] block=wav.read(Math.min(FRAME,remaining));
+                        remaining-=block.length;
+                        rc=(Integer)feed.invoke(engine,block,++seq);
+                        if(rc!=0)throw new IOException("feed rc="+rc+" block="+seq);
+                        long now=SystemClock.elapsedRealtime();
+                        if(now>=nextSample){localPeak=Math.max(localPeak,rssKiB());nextSample=now+1000;}
+                    }
+                    feedMs=SystemClock.elapsedRealtime()-mark;
+                    localPeak=Math.max(localPeak,rssKiB());
+                    rc=(Integer)feed.invoke(engine,new short[16000],++seq);
+                    segment.put("tail_rc",rc);
+                    if(rc!=0)throw new IOException("tail rc="+rc);
+                    result.inputEnded=true;
+                    rc=(Integer)feed.invoke(engine,new short[1600],-1);
+                    segment.put("end_rc",rc);
+                    if(rc!=0)throw new IOException("end rc="+rc);
+                    // v0.3 established that stop() delivers the final callback.
+                    // Short drain is experimental; do not manufacture success if no final arrives.
+                    mark=SystemClock.elapsedRealtime();
+                    Thread.sleep(250);
+                    drainMs=SystemClock.elapsedRealtime()-mark;
+                    mark=SystemClock.elapsedRealtime();
+                    started=false; // never retry a failed native stop on the same instance
+                    try {stop.invoke(engine);} catch(Throwable e){clean=false;throw e;}
+                    stopMs=SystemClock.elapsedRealtime()-mark;
+                    long deadline=SystemClock.elapsedRealtime()+1500;
+                    while(SystemClock.elapsedRealtime()<deadline){
+                        if(result.finalAfterInput && SystemClock.elapsedRealtime()-result.lastCallback>=250)break;
+                        Thread.sleep(25);
+                    }
+                    localPeak=Math.max(localPeak,rssKiB());
+                } catch(Throwable e) {
+                    segment.put("error",e.toString());
+                    complete=false;
+                } finally {
+                    if(started && engine!=null)try{stop.invoke(engine);}catch(Throwable e){clean=false;}
+                    if(engine!=null)try{destroy.invoke(engine);}catch(Throwable e){clean=false;}
                 }
-                report.put("latest_candidate",latest);
-                report.put("status",breakAfterInput.get() ? "break_observed_after_input" :
-                    latest.isEmpty() ? "no_text" : "text_unconfirmed");
+                synchronized(result){
+                    String finalText=result.finalText.toString();
+                    boolean confirmed=clean && !segment.has("error") && !result.error
+                        && result.finalAfterInput;
+                    segment.put("confirmed",confirmed).put("cleanup_ok",clean)
+                        .put("callback_count",result.callbacks).put("break_count",result.breaks)
+                        .put("text",finalText).put("partial_candidate",result.partial)
+                        .put("init_ms",initMs).put("feed_ms",feedMs).put("drain_ms",drainMs)
+                        .put("stop_ms",stopMs).put("total_ms",SystemClock.elapsedRealtime()-segBegan)
+                        .put("rss_sampled_peak_kib",localPeak);
+                    if(!confirmed)complete=false;
+                    if(!finalText.isEmpty()){
+                        if(transcript.length()>0)transcript.append('\n');
+                        transcript.append(finalText);
+                    }
+                }
+                peak=Math.max(peak,localPeak);
+                processed++;
+                // Fail closed on engine errors; later intervals have not been processed.
+                if(!complete)break;
             }
-        } catch (Throwable e) {
-            try { report.put("status","error").put("error",e.toString()); } catch (Exception ignored) {}
-            Log.e(TAG,"Benchmark failed",e);
+            report.put("status",complete && wav.remaining==0 ? "all_segments_confirmed":"incomplete")
+                  .put("processed_audio_ms",(wav.samples-wav.remaining)*1000L/16000);
+        } catch(Throwable e){
+            try{report.put("status","error").put("error",e.toString());}catch(Exception ignored){}
         } finally {
-            long mark = SystemClock.elapsedRealtime();
-            if (started && stop != null) try { stop.invoke(engine); } catch (Throwable e) { clean=false; Log.e(TAG,"Stop failed",e); }
-            if (engine != null && destroy != null) try { destroy.invoke(engine); } catch (Throwable e) { clean=false; Log.e(TAG,"Destroy failed",e); }
-            try {
-                report.put("cleanup_ok",clean).put("cleanup_ms",SystemClock.elapsedRealtime()-mark)
-                      .put("total_ms",SystemClock.elapsedRealtime()-began);
-                File tmp = new File(dir,"result.tmp");
-                try (FileOutputStream out = new FileOutputStream(tmp)) {
-                    out.write(report.toString(2).getBytes("UTF-8")); out.getFD().sync();
+            try{
+                report.put("segment_count",processed).put("transcript",transcript.toString())
+                    .put("rss_sampled_peak_kib",peak).put("rss_after_kib",rssKiB())
+                    .put("total_ms",SystemClock.elapsedRealtime()-began);
+                File tmp=new File(dir,"result.tmp");
+                try(FileOutputStream out=new FileOutputStream(tmp)){
+                    out.write(report.toString(2).getBytes("UTF-8"));out.getFD().sync();
                 }
-                if (!tmp.renameTo(new File(dir,"result.json"))) throw new IOException("result rename failed");
+                if(!tmp.renameTo(new File(dir,"result.json")))throw new IOException("result rename failed");
                 diagnostic("Benchmark finished: "+report.optString("status")+", ms="+report.optLong("total_ms"));
-            } catch (Exception e) { Log.e(TAG,"Result write failed",e); }
-            // Retain the input copy until the operator explicitly clears the private test directory.
+            }catch(Exception e){diagnostic("result write failed: "+e);}
             RUNNING.set(false);
         }
+    }
+
+    private static final class Result {
+        volatile boolean inputEnded, finalAfterInput, error;
+        volatile long lastCallback;
+        int callbacks, breaks;
+        String partial="";
+        final StringBuilder finalText=new StringBuilder();
+        String lastFinal="";
+        synchronized void accept(String raw) {
+            lastCallback=SystemClock.elapsedRealtime();
+            callbacks++;
+            try{
+                JSONObject json=new JSONObject(raw);
+                if(json.optInt("status",-1)!=0){error=true;return;}
+                JSONArray rows=json.optJSONArray("result");
+                if(rows==null)return;
+                for(int i=0;i<rows.length();i++){
+                    JSONObject row=rows.optJSONObject(i);
+                    if(row==null)continue;
+                    if(!"local".equals(row.optString("service"))){error=true;continue;}
+                    String text=row.optString("text","");
+                    boolean end=row.optBoolean("isbreak",false) || "1".equals(row.optString("isbreak"));
+                    partial=text;
+                    if(end){
+                        breaks++;
+                        if(inputEnded)finalAfterInput=true;
+                        // Identical repeated final callbacks are not appended twice.
+                        // More complex OEM cumulative-vs-segment semantics remain to be validated.
+                        if(!text.isEmpty()&&!text.equals(lastFinal)){
+                            if(finalText.length()>0)finalText.append('\n');
+                            finalText.append(text);lastFinal=text;
+                        }
+                    }
+                }
+            }catch(Exception e){error=true;}
+        }
+    }
+
+    private static long rssKiB(){
+        try(BufferedReader r=new BufferedReader(new FileReader("/proc/self/status"))){
+            String line;
+            while((line=r.readLine())!=null)
+                if(line.startsWith("VmRSS:"))return Long.parseLong(line.trim().split("\\s+")[1]);
+        }catch(Exception ignored){}
+        return -1;
     }
 
     /** RIFF chunk parser: reject unknown formats instead of guessing or touching original recordings. */
@@ -255,7 +281,7 @@ public final class Probe implements IXposedHookLoadPackage {
         Wav(File path) throws IOException {
             f = new RandomAccessFile(path,"r");
             try {
-                if (f.length() < 44 || f.length() > 2_000_000) throw new IOException("Invalid input size");
+                if (f.length() < 44 || f.length() > MAX_SAMPLES*2+1048576) throw new IOException("Invalid input size");
                 if (!"RIFF".equals(four(f))) throw new IOException("Not RIFF");
                 long limit = 8 + u32(f);
                 if (limit > f.length() || !"WAVE".equals(four(f))) throw new IOException("Invalid WAVE");
@@ -277,10 +303,29 @@ public final class Probe implements IXposedHookLoadPackage {
                     }
                     f.seek(next);
                 }
-                if(!format || offset<0 || bytes<2 || (bytes&1)!=0 || bytes>30L*32000)
-                    throw new IOException("Requires nonempty audio <=30 seconds");
+                if(!format || offset<0 || bytes<2 || (bytes&1)!=0 || bytes>MAX_SAMPLES*2)
+                    throw new IOException("Requires nonempty audio <=5 minutes");
                 f.seek(offset); samples=bytes/2; remaining=samples;
             } catch (IOException|RuntimeException e) { f.close(); throw e; }
+        }
+        int chooseSegment() throws IOException {
+            if(remaining<=SEGMENT_SAMPLES)return (int)remaining;
+            long position=f.getFilePointer();
+            long original=remaining;
+            int best=SEGMENT_SAMPLES;
+            double bestEnergy=Double.POSITIVE_INFINITY;
+            try{
+                f.seek(position+MIN_SEGMENT*2L);
+                remaining=original-MIN_SEGMENT;
+                for(int at=MIN_SEGMENT;at<SEGMENT_SAMPLES;at+=FRAME){
+                    short[] frame=read(Math.min(FRAME,SEGMENT_SAMPLES-at));
+                    double energy=0;
+                    for(short x:frame)energy+=(double)x*x;
+                    energy/=frame.length;
+                    if(energy<bestEnergy){bestEnergy=energy;best=at+frame.length/2;}
+                }
+                return best;
+            }finally{f.seek(position);remaining=original;}
         }
         short[] read(int max) throws IOException {
             int n=(int)Math.min(remaining,max); byte[] b=new byte[n*2]; f.readFully(b);
