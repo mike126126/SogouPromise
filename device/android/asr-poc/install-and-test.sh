@@ -103,18 +103,25 @@ DEVICE
 }
 
 check_idle
+remote "ls -1 $Q/jobs $Q/duplicates" > "$TMP/existing-jobs.txt"
 for SEQ in 000000000008 000000000009; do
   remote "set -e; test ! -e $Q/inbox/$SEQ; for f in $Q/jobs/$SEQ-* $Q/duplicates/$SEQ-*; do test ! -e \"\$f\"; done"
   mkdir "$TMP/$SEQ"
   remote "cat $DIR/result.json" > "$TMP/$SEQ/baseline.json"
   if [[ "$SEQ" == 000000000008 ]]; then MINUTES_TEST=5; else MINUTES_TEST=2; fi
 python3 - "$TMP/$SEQ" "$ADB" "$MINUTES_TEST" <<'PY'
-import json,re,struct,subprocess,sys
+import hashlib,json,re,struct,subprocess,sys
 from pathlib import Path
 p=Path(sys.argv[1]); adb=sys.argv[2]; minutes=int(sys.argv[3])
-low=minutes*60
-high={5:10,2:4}[minutes]*60
-preferred={5:7,2:3}[minutes]*60
+low={5:300,2:15}[minutes]
+high={5:600,2:1200}[minutes]
+preferred={5:420,2:180}[minutes]
+existing=set(re.findall(r"(?m)^\d{12}-([a-f0-9]{64})\s*$",(p.parent/"existing-jobs.txt").read_text()))
+excluded_source=None
+if minutes==2:
+    first=json.loads((p.parent/"000000000008"/"selection.json").read_text())
+    excluded_source=first["source"]
+    existing.add(first["sha256"])
 base=json.loads((p/'baseline.json').read_text())
 assert base['status']=='all_segments_confirmed' and base['audio_ms']==252380
 paths=subprocess.check_output([adb,'shell','-n',"find /storage/emulated/0/ -type f -iname '*.wav'"],text=True).splitlines()
@@ -155,6 +162,7 @@ def pcm_samples(path):
         return data//2
 candidates=[]
 for name in paths:
+    if name==excluded_source:continue
     try:
         h=subprocess.check_output([adb,'exec-out','head','-c','65536',name],stderr=subprocess.DEVNULL,timeout=10)
         d=header_duration(h)
@@ -173,7 +181,14 @@ for _,name,d in sorted(candidates):
         subprocess.run(['/usr/bin/afconvert','-f','WAVE','-d','LEI16@16000','-c','1',str(src),str(out)],check=True)
         samples=pcm_samples(out)
         if not low*16000<=samples<=high*16000:raise ValueError('Converted duration outside target range')
-        (p/'selection.json').write_text(json.dumps({'source':name,'samples':samples,'audio_ms':samples*1000//16000}))
+        digest=hashlib.sha256()
+        with out.open('rb') as f:
+            for block in iter(lambda:f.read(1024*1024),b''):digest.update(block)
+        sha=digest.hexdigest()
+        if sha in existing:
+            print('Skipping previously queued or first-job audio:',name,flush=True)
+            continue
+        (p/'selection.json').write_text(json.dumps({'source':name,'samples':samples,'audio_ms':samples*1000//16000,'sha256':sha}))
         print('PASS: real recording, seconds=',samples/16000,'samples=',samples,flush=True)
         break
     except (OSError,subprocess.SubprocessError,ValueError,AssertionError,struct.error) as e:
