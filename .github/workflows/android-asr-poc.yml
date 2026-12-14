@@ -33,10 +33,14 @@ jobs:
           mkdir -p stub/de/robv/android/xposed/callbacks stubclasses classes dex staging/assets
           # Compile-time declarations of the public legacy Xposed ABI only.
           # Neither these stubs nor a third-party hook runtime are packaged.
+          cat > stub/de/robv/android/xposed/IXposedMod.java <<'EOF'
+          package de.robv.android.xposed;
+          public interface IXposedMod {}
+          EOF
           cat > stub/de/robv/android/xposed/IXposedHookLoadPackage.java <<'EOF'
           package de.robv.android.xposed;
           import de.robv.android.xposed.callbacks.XC_LoadPackage;
-          public interface IXposedHookLoadPackage {
+          public interface IXposedHookLoadPackage extends IXposedMod {
               void handleLoadPackage(XC_LoadPackage.LoadPackageParam p) throws Throwable;
           }
           EOF
@@ -72,7 +76,7 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="1" android:versionName="0.1-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="2" android:versionName="0.2-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
