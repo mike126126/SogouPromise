@@ -77,7 +77,7 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="5" android:versionName="0.5-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="6" android:versionName="0.6-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
@@ -113,9 +113,12 @@ jobs:
           "$BT/apksigner" sign --ks "$W/probe.p12" --ks-type PKCS12 --ks-key-alias probe --ks-pass env:ASR_SIGNING_PASSWORD --key-pass env:ASR_SIGNING_PASSWORD --out "$APK" "$RUNNER_TEMP/sogoupromise-asr-aligned.apk"
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee "$GITHUB_WORKSPACE/asr-output/SIGNER.txt"
           "$BT/aapt2" dump badging "$APK"
-          (cd "$GITHUB_WORKSPACE/asr-output" && sha256sum SogouPromise-ASR-Probe.apk > SHA256SUMS)
+          grep -Fx 'Signer #1 certificate SHA-256 digest: d07c48475da476bc5b3c5b5593f8b6855ef6e29d5d393a62ff9aa8731ed091f2' "$GITHUB_WORKSPACE/asr-output/SIGNER.txt"
+          cp "$GITHUB_WORKSPACE/device/android/asr-poc/install-and-test.sh" "$GITHUB_WORKSPACE/asr-output/"
+          bash -n "$GITHUB_WORKSPACE/asr-output/install-and-test.sh"
+          (cd "$GITHUB_WORKSPACE/asr-output" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt install-and-test.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-ASR-Probe-v0.5
+          name: SogouPromise-ASR-Probe-v0.6
           path: asr-output/
           retention-days: 7
