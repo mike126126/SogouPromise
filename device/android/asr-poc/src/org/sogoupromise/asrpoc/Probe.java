@@ -24,7 +24,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
 
     public Probe() {
-        diagnostic("v0.8 entry constructed");
+        diagnostic("v0.9 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -59,11 +59,12 @@ public final class Probe implements IXposedHookLoadPackage {
                         if (!launcher.isInstance(a)) return;
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v08.txt");
+                        File marker = new File(dir, "ready-v09.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.8 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.9 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
+                        if(StateProbe.startIfRequested(a,dir))return;
                         File pending = new File(dir, "request.wav");
                         File work = new File(dir, "working.wav");
                         if(new File(dir,"result.json").exists())return;
@@ -182,7 +183,7 @@ public final class Probe implements IXposedHookLoadPackage {
         try{
             cp=new Checkpoint(dir,work);
             long initial=cp.next;
-            boolean autoResume=new File(dir,"test-auto-resume").isFile();
+            boolean autoResume=false; // disabled until paused-session detection is validated
             // Auto-resume is opt-in until OEM pause/save behavior is verified.
             // No engine is retained while waiting; no wake lock is acquired.
             long waitDeadline=SystemClock.elapsedRealtime()+10*60*1000L;
@@ -214,7 +215,7 @@ public final class Probe implements IXposedHookLoadPackage {
                 if(!ready){last=new JSONObject().put("status",cancelRequested(dir)?"cancelled":"resume_wait_timeout");break;}
                 diagnostic("capture idle; resuming from checkpoint_ms="+cp.next*1000/16000);
             }
-            JSONObject finalReport=new JSONObject().put("version","0.8-poc")
+            JSONObject finalReport=new JSONObject().put("version","0.9-poc")
                 .put("status",last.optString("status","error")).put("audio_ms",cp.samples*1000/16000)
                 .put("confirmed_audio_ms",cp.next*1000/16000).put("segments",cp.confirmed)
                 .put("segment_count",cp.confirmed.length()).put("transcript",cp.transcript())
@@ -228,7 +229,7 @@ public final class Probe implements IXposedHookLoadPackage {
         }catch(Throwable e){
             diagnostic("Job error: "+e);
             try{
-                JSONObject failure=new JSONObject().put("version","0.8-poc").put("status","error")
+                JSONObject failure=new JSONObject().put("version","0.9-poc").put("status","error")
                     .put("error",e.toString()).put("attempts",attempts);
                 if(cp!=null)failure.put("confirmed_audio_ms",cp.next*1000/16000)
                     .put("segments",cp.confirmed).put("transcript",cp.transcript());
@@ -255,7 +256,7 @@ public final class Probe implements IXposedHookLoadPackage {
         long confirmedAudioMs=cp.next*1000/16000;
         try (Wav wav = new Wav(work)) {
             wav.seekSample(cp.next);
-            report.put("version","0.8-poc").put("audio_ms",wav.samples*1000L/16000)
+            report.put("version","0.9-poc").put("audio_ms",wav.samples*1000L/16000)
                   .put("segments",segments).put("attempt_start_ms",cp.next*1000/16000).put("rss_before_kib",baseline)
                   .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
                   .put("memory_before",memory()).put("recording_guard","android_and_alsa_capture_poll");
