@@ -244,6 +244,7 @@ public final class Probe implements IXposedHookLoadPackage {
                     writeAtomic(new File(dir,"progress.json"),new JSONObject().put("status",status)
                         .put("confirmed_audio_ms",cp.next*1000/16000).put("audio_ms",cp.samples*1000/16000)
                         .put("power_signal",last.optString("power_signal")).put("wake_lock_released",last.optBoolean("wake_lock_released")));
+                    writeAtomic(new File(dir,"last-power-defer.json"),last);
                     diagnostic("Power deferred: "+last.optString("power_signal"));return false;
                 }
                 if(!"recording_guard_stop".equals(status)||!last.optBoolean("job_destroy_ok")||
