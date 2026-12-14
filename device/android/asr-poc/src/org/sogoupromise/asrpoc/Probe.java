@@ -24,7 +24,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
 
     public Probe() {
-        diagnostic("v0.6 entry constructed");
+        diagnostic("v0.7 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -59,9 +59,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         if (!launcher.isInstance(a)) return;
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v06.txt");
+                        File marker = new File(dir, "ready-v07.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.6 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.7 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File pending = new File(dir, "request.wav");
@@ -105,12 +105,16 @@ public final class Probe implements IXposedHookLoadPackage {
         boolean destroyed = false;
         boolean reuse = !new File(dir,"new-engine-per-segment").isFile();
         android.media.AudioManager audio = (android.media.AudioManager)context.getSystemService(android.content.Context.AUDIO_SERVICE);
+        RecordingGuard guard = new RecordingGuard(audio, context.getPackageName());
+        long confirmedAudioMs=0;
         try (Wav wav = new Wav(work)) {
-            report.put("version","0.6-poc").put("audio_ms",wav.samples*1000L/16000)
+            report.put("version","0.7-poc").put("audio_ms",wav.samples*1000L/16000)
                   .put("segments",segments).put("rss_before_kib",baseline)
                   .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
-                  .put("memory_before",memory()).put("recording_guard","android_audio_manager_poll");
-            checkRecording(audio);
+                  .put("memory_before",memory()).put("recording_guard","android_and_alsa_capture_poll");
+            guard.discover();
+            report.put("alsa_capture_paths",new JSONArray(guard.paths));
+            guard.check();
             if (!new File(MODEL).isFile()) throw new IOException("Chinese model missing");
             Class<?> c = Class.forName(BF,true,cl);
             Class<?> cb = Class.forName(CALLBACK,false,cl);
@@ -122,7 +126,7 @@ public final class Probe implements IXposedHookLoadPackage {
                 if(new File(dir,"cancel.request").exists()){
                     complete=false; report.put("cancelled",true); break;
                 }
-                checkRecording(audio);
+                guard.check();
                 long from = wav.samples-wav.remaining;
                 // Scan at most one bounded window, then rewind. Prefer a quiet cut,
                 // but never discard samples or introduce an overlapping input interval.
@@ -148,7 +152,7 @@ public final class Probe implements IXposedHookLoadPackage {
                         return null;
                     });
                     long mark=SystemClock.elapsedRealtime();
-                    checkRecording(audio);
+                    guard.check();
                     int rc;
                     if(engine==null){
                         engine=c.getDeclaredConstructor().newInstance();
@@ -162,7 +166,7 @@ public final class Probe implements IXposedHookLoadPackage {
                         segment.put("engine_reused",true);
                     }
                     segment.put("memory_after_init",memory());
-                    checkRecording(audio);
+                    guard.check();
                     rc=(Integer)start.invoke(engine,"{}",listener);
                     segment.put("start_rc",rc);
                     if(rc!=0)throw new IOException("start rc="+rc);
@@ -171,7 +175,7 @@ public final class Probe implements IXposedHookLoadPackage {
                     long nextSample=mark;
                     int remaining=count,seq=0;
                     while(remaining>0){
-                        checkRecording(audio);
+                        guard.check();
                         if(new File(dir,"cancel.request").exists()){
                             report.put("cancelled",true);
                             throw new IOException("operator cancelled");
@@ -185,10 +189,11 @@ public final class Probe implements IXposedHookLoadPackage {
                     }
                     feedMs=SystemClock.elapsedRealtime()-mark;
                     localPeak=Math.max(localPeak,rssKiB());
-                    checkRecording(audio);
+                    guard.check();
                     rc=(Integer)feed.invoke(engine,new short[16000],++seq);
                     segment.put("tail_rc",rc);
                     if(rc!=0)throw new IOException("tail rc="+rc);
+                    guard.check();
                     result.inputEnded=true;
                     rc=(Integer)feed.invoke(engine,new short[1600],-1);
                     segment.put("end_rc",rc);
@@ -196,7 +201,9 @@ public final class Probe implements IXposedHookLoadPackage {
                     // v0.3 established that stop() delivers the final callback.
                     // Short drain is experimental; do not manufacture success if no final arrives.
                     mark=SystemClock.elapsedRealtime();
-                    Thread.sleep(250);
+                    long drainDeadline=mark+250;
+                    while(SystemClock.elapsedRealtime()<drainDeadline){guard.check();Thread.sleep(25);}
+                    guard.check();
                     drainMs=SystemClock.elapsedRealtime()-mark;
                     mark=SystemClock.elapsedRealtime();
                     started=false; // never retry a failed native stop on the same instance
@@ -204,12 +211,15 @@ public final class Probe implements IXposedHookLoadPackage {
                     stopMs=SystemClock.elapsedRealtime()-mark;
                     long deadline=SystemClock.elapsedRealtime()+1500;
                     while(SystemClock.elapsedRealtime()<deadline){
+                        guard.check();
                         if(result.finalAfterInput && SystemClock.elapsedRealtime()-result.lastCallback>=250)break;
                         Thread.sleep(25);
                     }
+                    guard.check();
                     localPeak=Math.max(localPeak,rssKiB());
                 } catch(Throwable e) {
                     if(e instanceof RecordingBusy) report.put("recording_guard_triggered",true);
+                    if(e instanceof RecordingUnknown) report.put("recording_guard_unavailable",true);
                     segment.put("error",e.toString());
                     complete=false;
                 } finally {
@@ -229,7 +239,8 @@ public final class Probe implements IXposedHookLoadPackage {
                         .put("stop_ms",stopMs).put("total_ms",SystemClock.elapsedRealtime()-segBegan)
                         .put("rss_sampled_peak_kib",localPeak);
                     if(!confirmed)complete=false;
-                    if(!finalText.isEmpty()){
+                    if(confirmed) confirmedAudioMs=(from+count)*1000L/16000;
+                    if(confirmed && !finalText.isEmpty()){
                         if(transcript.length()>0)transcript.append('\n');
                         transcript.append(finalText);
                     }
@@ -239,10 +250,12 @@ public final class Probe implements IXposedHookLoadPackage {
                 // Fail closed on engine errors; later intervals have not been processed.
                 if(!complete)break;
             }
-            report.put("status",report.optBoolean("recording_guard_triggered",false) ? "recording_guard_stop" : report.optBoolean("cancelled",false) ? "cancelled" : complete && wav.remaining==0 ? "all_segments_confirmed":"incomplete")
+            report.put("status",report.optBoolean("recording_guard_triggered",false) ? "recording_guard_stop" : report.optBoolean("recording_guard_unavailable",false) ? "recording_guard_unavailable" : report.optBoolean("cancelled",false) ? "cancelled" : complete && wav.remaining==0 ? "all_segments_confirmed":"incomplete")
                   .put("processed_audio_ms",(wav.samples-wav.remaining)*1000L/16000);
         } catch(Throwable e){
-            try{report.put("status",e instanceof RecordingBusy?"recording_guard_stop":"error").put("error",e.toString());}catch(Exception ignored){}
+            try{report.put("status",e instanceof RecordingBusy?"recording_guard_stop":e instanceof RecordingUnknown?"recording_guard_unavailable":"error").put("error",e.toString());
+                if(e instanceof RecordingBusy)report.put("recording_guard_triggered",true);
+                if(e instanceof RecordingUnknown)report.put("recording_guard_unavailable",true);}catch(Exception ignored){}
         } finally {
             try{
                 report.put("memory_before_job_destroy",memory());
@@ -253,6 +266,8 @@ public final class Probe implements IXposedHookLoadPackage {
                 report.put("job_destroy_ok",!reuse||sharedEngine==null||destroyed)
                     .put("memory_after_job_destroy",memory());
                 report.put("segment_count",processed).put("transcript",transcript.toString())
+                    .put("confirmed_audio_ms",confirmedAudioMs).put("guard_checks",guard.checks)
+                    .put("guard_last_signal",guard.lastSignal).put("alsa_capture_paths",new JSONArray(guard.paths))
                     .put("rss_sampled_peak_kib",peak).put("rss_after_kib",rssKiB())
                     .put("total_ms",SystemClock.elapsedRealtime()-began);
                 File tmp=new File(dir,"result.tmp");
@@ -307,14 +322,81 @@ public final class Probe implements IXposedHookLoadPackage {
         RecordingBusy(String message){super(message);}
     }
 
-    // Conservative Android framework recording signal; vendor-native paths may bypass it.
-    private static void checkRecording(android.media.AudioManager audio) throws IOException {
-        if(audio==null)throw new IOException("Recording state unavailable");
-        try {
-            java.util.List<android.media.AudioRecordingConfiguration> active=audio.getActiveRecordingConfigurations();
-            if(active==null)throw new IOException("Recording state unavailable");
-            if(!active.isEmpty())throw new RecordingBusy("Active audio recording; yield ASR");
-        }catch(SecurityException e){throw new IOException("Recording state access denied",e);}
+    private static final class RecordingUnknown extends IOException {
+        RecordingUnknown(String message){super(message);}
+        RecordingUnknown(String message,Throwable cause){super(message,cause);}
+    }
+
+    // Job-local discovery, read-only ALSA status files. No microphone opens,
+    // subprocesses, or idle monitoring. Treat any non-closed capture as busy.
+    private static final class RecordingGuard {
+        final android.media.AudioManager audio;
+        final String pkg;
+        final java.util.ArrayList<String> paths=new java.util.ArrayList<>();
+        long checks;
+        String lastSignal="not_checked";
+        RecordingGuard(android.media.AudioManager audio,String pkg){this.audio=audio;this.pkg=pkg;}
+        void discover() throws IOException {
+            File[] cards=new File("/proc/asound").listFiles();
+            if(cards==null)throw unknown("ALSA card enumeration unavailable",null);
+            for(File card:cards){
+                if(!card.getName().matches("card[0-9]+"))continue;
+                File[] pcms=card.listFiles();
+                if(pcms==null)throw unknown("ALSA PCM enumeration unavailable: "+card,null);
+                for(File pcm:pcms){
+                    if(!pcm.getName().matches("pcm[0-9]+c"))continue;
+                    File[] subs=pcm.listFiles();
+                    if(subs==null)throw unknown("ALSA substream enumeration unavailable: "+pcm,null);
+                    int found=0;
+                    for(File sub:subs){
+                        if(!sub.getName().matches("sub[0-9]+"))continue;
+                        paths.add(new File(sub,"status").getAbsolutePath());
+                        found++;
+                    }
+                    if(found==0)throw unknown("No capture substream: "+pcm,null);
+                }
+            }
+            java.util.Collections.sort(paths);
+            if(paths.isEmpty())throw unknown("No ALSA capture status files",null);
+            // E2 verified in hardware report. S1 enumeration remains experimental.
+            if("com.sogou.iot.dolphin.launcher".equals(pkg) &&
+               !paths.contains("/proc/asound/card1/pcm1c/sub0/status"))
+                throw unknown("Verified E2 capture path missing",null);
+        }
+        private RecordingUnknown unknown(String message,Throwable cause){
+            lastSignal="unknown: "+message;
+            return new RecordingUnknown(message,cause);
+        }
+        void check() throws IOException {
+            checks++;
+            if(audio==null)throw unknown("Android recording service unavailable",null);
+            try{
+                java.util.List<android.media.AudioRecordingConfiguration> active=audio.getActiveRecordingConfigurations();
+                if(active==null)throw unknown("Android recording state unavailable",null);
+                if(!active.isEmpty()){
+                    lastSignal="android_active";
+                    throw new RecordingBusy("Active Android audio recording; yield ASR");
+                }
+            }catch(SecurityException e){throw unknown("Android recording state access denied",e);}
+            if(paths.isEmpty())throw unknown("ALSA capture paths not discovered",null);
+            for(String path:paths){
+                String first;
+                try(BufferedReader reader=new BufferedReader(new FileReader(path))){
+                    first=reader.readLine();
+                }catch(IOException|SecurityException e){throw unknown("Cannot read "+path,e);}
+                if(first==null)throw unknown("Empty status: "+path,null);
+                String state=first.trim();
+                if("closed".equals(state))continue;
+                if(state.startsWith("state:")){
+                    String value=state.substring(6).trim();
+                    if(value.isEmpty())throw unknown("Missing PCM state: "+path,null);
+                    lastSignal=path+" "+value;
+                    throw new RecordingBusy("ALSA capture is not closed: "+lastSignal);
+                }
+                throw unknown("Unrecognized PCM status: "+path+" "+state,null);
+            }
+            lastSignal="all_capture_closed";
+        }
     }
 
     private static JSONObject memory() {
