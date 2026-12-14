@@ -24,7 +24,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
 
     public Probe() {
-        diagnostic("v0.5 entry constructed");
+        diagnostic("v0.6 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -59,9 +59,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         if (!launcher.isInstance(a)) return;
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v05.txt");
+                        File marker = new File(dir, "ready-v06.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.5 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.6 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File pending = new File(dir, "request.wav");
@@ -70,7 +70,7 @@ public final class Probe implements IXposedHookLoadPackage {
                         if (work.exists() || !pending.renameTo(work)) {
                             RUNNING.set(false); diagnostic("request not claimed"); return;
                         }
-                        Thread t = new Thread(() -> runProbe(p.classLoader, dir, work), "SogouASRProbe");
+                        Thread t = new Thread(() -> runProbe(p.classLoader, a.getApplicationContext(), dir, work), "SogouASRProbe");
                         t.setPriority(Thread.MIN_PRIORITY);
                         t.start();
                     } catch (Throwable e) {
@@ -92,7 +92,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final int MIN_SEGMENT = 20 * 16000;
     private static final int FRAME = 3200;
 
-    private static void runProbe(ClassLoader cl, File dir, File work) {
+    private static void runProbe(ClassLoader cl, android.content.Context context, File dir, File work) {
         JSONObject report = new JSONObject();
         JSONArray segments = new JSONArray();
         long began = SystemClock.elapsedRealtime();
@@ -103,12 +103,14 @@ public final class Probe implements IXposedHookLoadPackage {
         Object sharedEngine = null;
         Method destroyShared = null;
         boolean destroyed = false;
-        boolean reuse = new File(dir,"reuse-engine").isFile();
+        boolean reuse = !new File(dir,"new-engine-per-segment").isFile();
+        android.media.AudioManager audio = (android.media.AudioManager)context.getSystemService(android.content.Context.AUDIO_SERVICE);
         try (Wav wav = new Wav(work)) {
-            report.put("version","0.5-poc").put("audio_ms",wav.samples*1000L/16000)
+            report.put("version","0.6-poc").put("audio_ms",wav.samples*1000L/16000)
                   .put("segments",segments).put("rss_before_kib",baseline)
                   .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
-                  .put("memory_before",memory());
+                  .put("memory_before",memory()).put("recording_guard","android_audio_manager_poll");
+            checkRecording(audio);
             if (!new File(MODEL).isFile()) throw new IOException("Chinese model missing");
             Class<?> c = Class.forName(BF,true,cl);
             Class<?> cb = Class.forName(CALLBACK,false,cl);
@@ -120,6 +122,7 @@ public final class Probe implements IXposedHookLoadPackage {
                 if(new File(dir,"cancel.request").exists()){
                     complete=false; report.put("cancelled",true); break;
                 }
+                checkRecording(audio);
                 long from = wav.samples-wav.remaining;
                 // Scan at most one bounded window, then rewind. Prefer a quiet cut,
                 // but never discard samples or introduce an overlapping input interval.
@@ -145,6 +148,7 @@ public final class Probe implements IXposedHookLoadPackage {
                         return null;
                     });
                     long mark=SystemClock.elapsedRealtime();
+                    checkRecording(audio);
                     int rc;
                     if(engine==null){
                         engine=c.getDeclaredConstructor().newInstance();
@@ -158,6 +162,7 @@ public final class Probe implements IXposedHookLoadPackage {
                         segment.put("engine_reused",true);
                     }
                     segment.put("memory_after_init",memory());
+                    checkRecording(audio);
                     rc=(Integer)start.invoke(engine,"{}",listener);
                     segment.put("start_rc",rc);
                     if(rc!=0)throw new IOException("start rc="+rc);
@@ -166,6 +171,7 @@ public final class Probe implements IXposedHookLoadPackage {
                     long nextSample=mark;
                     int remaining=count,seq=0;
                     while(remaining>0){
+                        checkRecording(audio);
                         if(new File(dir,"cancel.request").exists()){
                             report.put("cancelled",true);
                             throw new IOException("operator cancelled");
@@ -179,6 +185,7 @@ public final class Probe implements IXposedHookLoadPackage {
                     }
                     feedMs=SystemClock.elapsedRealtime()-mark;
                     localPeak=Math.max(localPeak,rssKiB());
+                    checkRecording(audio);
                     rc=(Integer)feed.invoke(engine,new short[16000],++seq);
                     segment.put("tail_rc",rc);
                     if(rc!=0)throw new IOException("tail rc="+rc);
@@ -202,6 +209,7 @@ public final class Probe implements IXposedHookLoadPackage {
                     }
                     localPeak=Math.max(localPeak,rssKiB());
                 } catch(Throwable e) {
+                    if(e instanceof RecordingBusy) report.put("recording_guard_triggered",true);
                     segment.put("error",e.toString());
                     complete=false;
                 } finally {
@@ -231,10 +239,10 @@ public final class Probe implements IXposedHookLoadPackage {
                 // Fail closed on engine errors; later intervals have not been processed.
                 if(!complete)break;
             }
-            report.put("status",report.optBoolean("cancelled",false) ? "cancelled" : complete && wav.remaining==0 ? "all_segments_confirmed":"incomplete")
+            report.put("status",report.optBoolean("recording_guard_triggered",false) ? "recording_guard_stop" : report.optBoolean("cancelled",false) ? "cancelled" : complete && wav.remaining==0 ? "all_segments_confirmed":"incomplete")
                   .put("processed_audio_ms",(wav.samples-wav.remaining)*1000L/16000);
         } catch(Throwable e){
-            try{report.put("status","error").put("error",e.toString());}catch(Exception ignored){}
+            try{report.put("status",e instanceof RecordingBusy?"recording_guard_stop":"error").put("error",e.toString());}catch(Exception ignored){}
         } finally {
             try{
                 report.put("memory_before_job_destroy",memory());
@@ -293,6 +301,20 @@ public final class Probe implements IXposedHookLoadPackage {
                 }
             }catch(Exception e){error=true;}
         }
+    }
+
+    private static final class RecordingBusy extends IOException {
+        RecordingBusy(String message){super(message);}
+    }
+
+    // Conservative Android framework recording signal; vendor-native paths may bypass it.
+    private static void checkRecording(android.media.AudioManager audio) throws IOException {
+        if(audio==null)throw new IOException("Recording state unavailable");
+        try {
+            java.util.List<android.media.AudioRecordingConfiguration> active=audio.getActiveRecordingConfigurations();
+            if(active==null)throw new IOException("Recording state unavailable");
+            if(!active.isEmpty())throw new RecordingBusy("Active audio recording; yield ASR");
+        }catch(SecurityException e){throw new IOException("Recording state access denied",e);}
     }
 
     private static JSONObject memory() {
