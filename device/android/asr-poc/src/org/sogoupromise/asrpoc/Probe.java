@@ -303,8 +303,8 @@ public final class Probe implements IXposedHookLoadPackage {
             File input=new File(entry,"working.wav");
             if(!input.isFile()||input.length()>MAX_SAMPLES*2+1048576)throw new IOException("Invalid inbox input: "+entry.getName());
             // Private directory, only immutable published input allowed.
-            if(!entry.getCanonicalFile().equals(entry.getAbsoluteFile())||
-                !input.getCanonicalFile().equals(input.getAbsoluteFile()))throw new IOException("Unexpected symbolic link");
+            if(!entry.getCanonicalFile().equals(new File(inbox.getCanonicalFile(),entry.getName()))||
+                !input.getCanonicalFile().equals(new File(entry.getCanonicalFile(),"working.wav")))throw new IOException("Unexpected symbolic link");
             String hash=sha256(input),id=entry.getName()+"-"+hash;
             File target=new File(seen.contains(hash)?dups:jobs,id);
             if(target.exists()||!entry.renameTo(target))throw new IOException("Cannot claim inbox "+entry.getName());
