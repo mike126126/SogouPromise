@@ -24,7 +24,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
 
     public Probe() {
-        diagnostic("v0.7 entry constructed");
+        diagnostic("v0.8 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -59,18 +59,22 @@ public final class Probe implements IXposedHookLoadPackage {
                         if (!launcher.isInstance(a)) return;
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v07.txt");
+                        File marker = new File(dir, "ready-v08.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.7 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.8 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File pending = new File(dir, "request.wav");
-                        if (!pending.isFile() || !RUNNING.compareAndSet(false, true)) return;
                         File work = new File(dir, "working.wav");
-                        if (work.exists() || !pending.renameTo(work)) {
-                            RUNNING.set(false); diagnostic("request not claimed"); return;
+                        if(new File(dir,"result.json").exists())return;
+                        if(!pending.isFile()&&!work.isFile())return;
+                        if(!RUNNING.compareAndSet(false,true))return;
+                        if(pending.exists()){
+                            if(work.exists()||new File(dir,"checkpoint.json").exists()||!pending.renameTo(work)){
+                                RUNNING.set(false);diagnostic("request not claimed; ambiguous job state");return;
+                            }
                         }
-                        Thread t = new Thread(() -> runProbe(p.classLoader, a.getApplicationContext(), dir, work), "SogouASRProbe");
+                        Thread t = new Thread(() -> runJob(p.classLoader, a.getApplicationContext(), dir, work), "SogouASRProbe");
                         t.setPriority(Thread.MIN_PRIORITY);
                         t.start();
                     } catch (Throwable e) {
@@ -92,13 +96,152 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final int MIN_SEGMENT = 20 * 16000;
     private static final int FRAME = 3200;
 
-    private static void runProbe(ClassLoader cl, android.content.Context context, File dir, File work) {
+    // A single durable job slot, not a multi-recording queue. Only confirmed
+    // contiguous intervals are committed. The original request is never edited.
+    private static final class Checkpoint {
+        final File file;
+        final String fingerprint;
+        final long samples;
+        final JSONArray confirmed;
+        long next;
+        int interruptions;
+        Checkpoint(File dir,File work)throws Exception{
+            file=new File(dir,"checkpoint.json");
+            fingerprint=sha256(work);
+            try(Wav wav=new Wav(work)){samples=wav.samples;}
+            org.json.JSONObject old=null;
+            android.util.AtomicFile af=new android.util.AtomicFile(file);
+            if(file.exists()||new File(file.getPath()+".bak").exists()){
+                old=new JSONObject(new String(af.readFully(),"UTF-8"));
+                if(old.getInt("schema")!=1||!fingerprint.equals(old.getString("sha256"))||
+                    old.getLong("samples")!=samples)throw new IOException("Checkpoint/input mismatch");
+                confirmed=old.getJSONArray("segments");
+                interruptions=old.optInt("interruptions",0);
+                for(int i=0;i<confirmed.length();i++){
+                    JSONObject seg=confirmed.getJSONObject(i);
+                    long end=seg.getLong("end_sample");
+                    if(!seg.getBoolean("confirmed")||seg.getLong("start_sample")!=next||
+                        end<=next||end>samples)throw new IOException("Invalid checkpoint interval");
+                    next=end;
+                }
+                if(next!=old.getLong("next_sample"))throw new IOException("Invalid checkpoint offset");
+            }else{
+                confirmed=new JSONArray(); save();
+            }
+        }
+        void save()throws Exception{
+            writeAtomic(file,new JSONObject().put("schema",1).put("sha256",fingerprint)
+                .put("samples",samples).put("next_sample",next)
+                .put("interruptions",interruptions).put("segments",confirmed));
+        }
+        void append(JSONObject segment)throws Exception{
+            long end=segment.getLong("end_sample");
+            if(!segment.getBoolean("confirmed")||segment.getLong("start_sample")!=next||
+                end<=next||end>samples)throw new IOException("Noncontiguous checkpoint");
+            confirmed.put(segment);next=end;save();
+        }
+        String transcript()throws Exception{
+            StringBuilder out=new StringBuilder();
+            for(int i=0;i<confirmed.length();i++){
+                String text=confirmed.getJSONObject(i).getString("text");
+                if(!text.isEmpty()){if(out.length()>0)out.append('\n');out.append(text);}
+            }
+            return out.toString();
+        }
+    }
+    private static String sha256(File file)throws Exception{
+        java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(file)){
+            byte[] buf=new byte[32768];int n;
+            while((n=in.read(buf))!=-1)digest.update(buf,0,n);
+        }
+        StringBuilder hex=new StringBuilder();
+        for(byte b:digest.digest())hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+        return hex.toString();
+    }
+    private static void writeAtomic(File file,JSONObject data)throws Exception{
+        android.util.AtomicFile atomic=new android.util.AtomicFile(file);
+        FileOutputStream out=atomic.startWrite();
+        try{out.write(data.toString(2).getBytes("UTF-8"));atomic.finishWrite(out);}
+        catch(Throwable e){atomic.failWrite(out);throw e;}
+    }
+    private static boolean cancelRequested(File dir){return new File(dir,"cancel.request").exists();}
+    private static void progress(File dir,Checkpoint cp,String status)throws Exception{
+        writeAtomic(new File(dir,"progress.json"),new JSONObject().put("status",status)
+            .put("confirmed_audio_ms",cp.next*1000/16000).put("audio_ms",cp.samples*1000/16000)
+            .put("interruptions",cp.interruptions));
+    }
+    private static void runJob(ClassLoader cl,android.content.Context context,File dir,File work){
+        long began=SystemClock.elapsedRealtime();
+        JSONObject last=new JSONObject();
+        JSONArray attempts=new JSONArray();
+        Checkpoint cp=null;
+        try{
+            cp=new Checkpoint(dir,work);
+            long initial=cp.next;
+            boolean autoResume=new File(dir,"test-auto-resume").isFile();
+            // Auto-resume is opt-in until OEM pause/save behavior is verified.
+            // No engine is retained while waiting; no wake lock is acquired.
+            long waitDeadline=SystemClock.elapsedRealtime()+10*60*1000L;
+            while(true){
+                if(cancelRequested(dir)){last=new JSONObject().put("status","cancelled");break;}
+                progress(dir,cp,"running");
+                last=runAttempt(cl,context,dir,work,cp);
+                attempts.put(last);
+                String status=last.optString("status");
+                if(!"recording_guard_stop".equals(status)||!last.optBoolean("job_destroy_ok")||
+                    !last.optBoolean("attempt_cleanup_ok",false))break;
+                cp.interruptions++;cp.save();
+                if(!autoResume||cp.interruptions>=12)break;
+                diagnostic("recording preempted ASR; checkpoint_ms="+cp.next*1000/16000+"; engine released");
+                progress(dir,cp,"waiting_for_idle");
+                RecordingGuard guard=new RecordingGuard((android.media.AudioManager)context.getSystemService(android.content.Context.AUDIO_SERVICE),context.getPackageName());
+                guard.discover();
+                long idleSince=-1;
+                boolean ready=false;
+                while(SystemClock.elapsedRealtime()<waitDeadline&&!cancelRequested(dir)){
+                    long now=SystemClock.elapsedRealtime();
+                    try{
+                        guard.check();
+                        if(idleSince<0)idleSince=now;
+                        if(now-idleSince>=6000){ready=true;break;}
+                    }catch(RecordingBusy busy){idleSince=-1;}
+                    Thread.sleep(2000);
+                }
+                if(!ready){last=new JSONObject().put("status",cancelRequested(dir)?"cancelled":"resume_wait_timeout");break;}
+                diagnostic("capture idle; resuming from checkpoint_ms="+cp.next*1000/16000);
+            }
+            JSONObject finalReport=new JSONObject().put("version","0.8-poc")
+                .put("status",last.optString("status","error")).put("audio_ms",cp.samples*1000/16000)
+                .put("confirmed_audio_ms",cp.next*1000/16000).put("segments",cp.confirmed)
+                .put("segment_count",cp.confirmed.length()).put("transcript",cp.transcript())
+                .put("input_sha256",cp.fingerprint).put("recovered_from_ms",initial*1000/16000)
+                .put("interruptions",cp.interruptions).put("auto_resume_test_enabled",autoResume)
+                .put("attempts",attempts).put("last_attempt",last)
+                .put("total_ms",SystemClock.elapsedRealtime()-began);
+            writeAtomic(new File(dir,"result.json"),finalReport);
+            progress(dir,cp,finalReport.getString("status"));
+            diagnostic("Job finished: "+finalReport.getString("status")+" confirmed_ms="+cp.next*1000/16000);
+        }catch(Throwable e){
+            diagnostic("Job error: "+e);
+            try{
+                JSONObject failure=new JSONObject().put("version","0.8-poc").put("status","error")
+                    .put("error",e.toString()).put("attempts",attempts);
+                if(cp!=null)failure.put("confirmed_audio_ms",cp.next*1000/16000)
+                    .put("segments",cp.confirmed).put("transcript",cp.transcript());
+                writeAtomic(new File(dir,"result.json"),failure);
+            }catch(Throwable ignored){diagnostic("Unable to persist failure: "+ignored);}
+        }finally{RUNNING.set(false);}
+    }
+
+    private static JSONObject runAttempt(ClassLoader cl, android.content.Context context, File dir, File work,Checkpoint cp) {
         JSONObject report = new JSONObject();
         JSONArray segments = new JSONArray();
         long began = SystemClock.elapsedRealtime();
         long baseline = rssKiB(), peak = baseline;
         StringBuilder transcript = new StringBuilder();
         boolean complete = true;
+        boolean cleanupOk=true;
         int processed = 0;
         Object sharedEngine = null;
         Method destroyShared = null;
@@ -106,12 +249,14 @@ public final class Probe implements IXposedHookLoadPackage {
         boolean reuse = !new File(dir,"new-engine-per-segment").isFile();
         android.media.AudioManager audio = (android.media.AudioManager)context.getSystemService(android.content.Context.AUDIO_SERVICE);
         RecordingGuard guard = new RecordingGuard(audio, context.getPackageName());
-        long confirmedAudioMs=0;
+        long confirmedAudioMs=cp.next*1000/16000;
         try (Wav wav = new Wav(work)) {
-            report.put("version","0.7-poc").put("audio_ms",wav.samples*1000L/16000)
+            wav.seekSample(cp.next);
+            report.put("version","0.8-poc").put("audio_ms",wav.samples*1000L/16000)
                   .put("segments",segments).put("rss_before_kib",baseline)
                   .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
                   .put("memory_before",memory()).put("recording_guard","android_and_alsa_capture_poll");
+            if(wav.remaining==0){report.put("status","all_segments_confirmed").put("processed_audio_ms",wav.samples*1000/16000);return report;}
             guard.discover();
             report.put("alsa_capture_paths",new JSONArray(guard.paths));
             guard.check();
@@ -132,7 +277,7 @@ public final class Probe implements IXposedHookLoadPackage {
                 // but never discard samples or introduce an overlapping input interval.
                 int count=wav.chooseSegment();
                 JSONObject segment=new JSONObject().put("start_ms",from*1000L/16000)
-                    .put("end_ms",(from+count)*1000L/16000);
+                    .put("end_ms",(from+count)*1000L/16000).put("start_sample",from).put("end_sample",from+count);
                 segments.put(segment);
                 diagnostic("segment "+segments.length()+" started; audio_ms="+count*1000L/16000);
                 long segBegan=SystemClock.elapsedRealtime();
@@ -216,6 +361,7 @@ public final class Probe implements IXposedHookLoadPackage {
                         Thread.sleep(25);
                     }
                     guard.check();
+                    if(cancelRequested(dir)){report.put("cancelled",true);throw new IOException("operator cancelled");}
                     localPeak=Math.max(localPeak,rssKiB());
                 } catch(Throwable e) {
                     if(e instanceof RecordingBusy) report.put("recording_guard_triggered",true);
@@ -238,8 +384,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         .put("init_ms",initMs).put("feed_ms",feedMs).put("drain_ms",drainMs)
                         .put("stop_ms",stopMs).put("total_ms",SystemClock.elapsedRealtime()-segBegan)
                         .put("rss_sampled_peak_kib",localPeak);
+                    if(!clean)cleanupOk=false;
                     if(!confirmed)complete=false;
-                    if(confirmed) confirmedAudioMs=(from+count)*1000L/16000;
+                    if(confirmed){cp.append(segment);confirmedAudioMs=cp.next*1000/16000;progress(dir,cp,"running");}
                     if(confirmed && !finalText.isEmpty()){
                         if(transcript.length()>0)transcript.append('\n');
                         transcript.append(finalText);
@@ -263,22 +410,17 @@ public final class Probe implements IXposedHookLoadPackage {
                     try{destroyShared.invoke(sharedEngine);destroyed=true;}
                     catch(Throwable e){report.put("status","error").put("destroy_error",e.toString());}
                 }
-                report.put("job_destroy_ok",!reuse||sharedEngine==null||destroyed)
+                report.put("attempt_cleanup_ok",cleanupOk).put("job_destroy_ok",(!reuse||sharedEngine==null||destroyed)&&cleanupOk)
                     .put("memory_after_job_destroy",memory());
                 report.put("segment_count",processed).put("transcript",transcript.toString())
                     .put("confirmed_audio_ms",confirmedAudioMs).put("guard_checks",guard.checks)
                     .put("guard_last_signal",guard.lastSignal).put("alsa_capture_paths",new JSONArray(guard.paths))
                     .put("rss_sampled_peak_kib",peak).put("rss_after_kib",rssKiB())
                     .put("total_ms",SystemClock.elapsedRealtime()-began);
-                File tmp=new File(dir,"result.tmp");
-                try(FileOutputStream out=new FileOutputStream(tmp)){
-                    out.write(report.toString(2).getBytes("UTF-8"));out.getFD().sync();
-                }
-                if(!tmp.renameTo(new File(dir,"result.json")))throw new IOException("result rename failed");
-                diagnostic("Benchmark finished: "+report.optString("status")+", ms="+report.optLong("total_ms"));
-            }catch(Exception e){diagnostic("result write failed: "+e);}
-            RUNNING.set(false);
+                diagnostic("Attempt finished: "+report.optString("status")+", ms="+report.optLong("total_ms"));
+            }catch(Exception e){diagnostic("attempt report failed: "+e);}
         }
+        return report;
     }
 
     private static final class Result {
@@ -432,6 +574,7 @@ public final class Probe implements IXposedHookLoadPackage {
     static final class Wav implements Closeable {
         final RandomAccessFile f;
         final long samples;
+        final long dataOffset;
         long remaining;
         Wav(File path) throws IOException {
             f = new RandomAccessFile(path,"r");
@@ -460,8 +603,12 @@ public final class Probe implements IXposedHookLoadPackage {
                 }
                 if(!format || offset<0 || bytes<2 || (bytes&1)!=0 || bytes>MAX_SAMPLES*2)
                     throw new IOException("Requires nonempty audio <=5 minutes");
-                f.seek(offset); samples=bytes/2; remaining=samples;
+                f.seek(offset); dataOffset=offset; samples=bytes/2; remaining=samples;
             } catch (IOException|RuntimeException e) { f.close(); throw e; }
+        }
+        void seekSample(long sample)throws IOException{
+            if(sample<0||sample>samples)throw new IOException("Invalid resume offset");
+            f.seek(dataOffset+sample*2);remaining=samples-sample;
         }
         int chooseSegment() throws IOException {
             if(remaining<=SEGMENT_SAMPLES)return (int)remaining;
