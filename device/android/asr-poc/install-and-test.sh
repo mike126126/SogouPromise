@@ -80,7 +80,8 @@ for name,start,length in [('a',0,65),('b',90,15)]:
 print('PASS: source fingerprint, 65s + 15s speech fixtures')
 PY
 check_idle
-remote "mkdir $R"
+"$ADB" shell -n "umask 077; mkdir $R && test -w $R"
+echo "PASS: shell-owned writable upload directory"
 for name in a b bad; do
   "$ADB" push "$TMP/$name.wav" "$R/$name.wav"
 done
