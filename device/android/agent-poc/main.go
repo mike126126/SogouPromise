@@ -20,7 +20,7 @@ import (
  "time"
 )
 
-const version = "0.18.2-poc"
+const version = "0.19.1-poc"
 const socket = "@org.sogoupromise.agent.v16"
 const stateDir = "/data/local/sogoupromise-agent-v16"
 const workerBinary = "/data/local/sogoupromise-agent-v16-bin"
@@ -189,6 +189,7 @@ func serve()error{
  cloud,ce:=newCloud(stateDir,cloudHTTP(publicRootPool()));if ce!=nil{log.Print("Cloud binding unavailable; local tasks remain active")}else{cloud.restore()}
  // Abstract Unix socket, no TCP listener. Verify client UID using SO_PEERCRED.
  l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:socket,Net:"unix"});if e!=nil{return e};defer l.Close()
+ spool,se:=startSpool(stateDir);if se!=nil{log.Print("Private sync spool unavailable; local tasks remain active")}else{defer spool.Close()}
  sig:=make(chan os.Signal,1);signal.Notify(sig,syscall.SIGTERM,syscall.SIGINT);defer signal.Stop(sig)
  go func(){<-sig;l.Close()}()
  for{
