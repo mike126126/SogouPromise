@@ -189,6 +189,9 @@ final class HistoryImport {
         return best;
     }
     static void submit(Context context,File root,List<String> ids,Check check)throws Exception{
+        submit(context,root,ids,null,check);
+    }
+    static void submit(Context context,File root,List<String> ids,Entry expected,Check check)throws Exception{
         if(ids.isEmpty()||ids.size()>5)throw new IOException("Select 1-5 recordings");
         Map<String,Entry> rows=new HashMap<>();for(Entry e:catalog(context))rows.put(e.id,e);
         long seq=0;Set<String> hashes=new HashSet<>();
@@ -208,6 +211,10 @@ final class HistoryImport {
             try{
                 check.run();
                 Entry e=rows.get(id);if(e==null)throw new IOException("Recording missing or in trash");
+                if(expected!=null&&(!e.id.equals(expected.id)||!e.path.equals(expected.path)||e.size!=expected.size||e.mtime!=expected.mtime))
+                    throw new IOException("Original detail recording changed; reopen detail");
+                if(e.language!=null&&!e.language.isEmpty()&&!e.language.toLowerCase(Locale.ROOT).startsWith("zh"))
+                    throw new IOException("This experimental build supports Chinese recordings only");
                 File old=associated(root,e);
                 if(old!=null){result.put("status","already_submitted");continue;}
                 File f=new File(e.path);Header h=Header.read(f);
