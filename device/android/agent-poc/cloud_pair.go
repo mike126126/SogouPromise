@@ -85,6 +85,8 @@ type cloudManager struct{
  cancel context.CancelFunc
  epoch uint64
  client *http.Client
+ encodeQR func(string,qrcode.RecoveryLevel,int)([]byte,error)
+ storageFailed bool
 }
 func cloudValid(s cloudDisk)bool{
  if s.Schema!=1||!validHex(s.Device,16){return false}
@@ -97,7 +99,7 @@ func cloudHTTP(roots *x509.CertPool)*http.Client{
  return &http.Client{Transport:&http.Transport{TLSClientConfig:&tls.Config{MinVersion:tls.VersionTLS12,RootCAs:roots},MaxIdleConns:2,MaxIdleConnsPerHost:1,IdleConnTimeout:15*time.Second,TLSHandshakeTimeout:8*time.Second,ResponseHeaderTimeout:10*time.Second,DisableCompression:true},Timeout:15*time.Second,CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
 }
 func newCloud(dir string,client *http.Client)(*cloudManager,error){
- m:=&cloudManager{dir:dir,client:client}
+ m:=&cloudManager{dir:dir,client:client,encodeQR:qrcode.Encode}
  if e:=privateDir(dir);e!=nil{return nil,e}
  if e:=readPrivate(filepath.Join(dir,"cloud-binding.json"),&m.disk);os.IsNotExist(e){
   id,e:=randomHex(16);if e!=nil{return nil,e}
@@ -107,7 +109,7 @@ func newCloud(dir string,client *http.Client)(*cloudManager,error){
 }
 func(m *cloudManager)save(s cloudDisk)error{
  if !cloudValid(s){return errors.New("invalid cloud binding")}
- if e:=atomicJSON(filepath.Join(m.dir,"cloud-binding.json"),s);e!=nil{return e};m.disk=s;return nil
+ if e:=atomicJSON(filepath.Join(m.dir,"cloud-binding.json"),s);e!=nil{m.storageFailed=true;return errors.New("binding state not durably saved; restart to recover")};m.disk=s;return nil
 }
 func(m *cloudManager)idle(message string){
  m.active=false;m.cancel=nil;m.png=nil;m.expires=0;m.message=message
@@ -142,6 +144,7 @@ func(m *cloudManager)must(ctx context.Context,origin,path,token string,input,out
 func(m *cloudManager)command(r request,uid uint32)(pairView,error){
  m.mu.Lock();defer m.mu.Unlock()
  if uid!=0&&uid!=1000{return pairView{},errors.New("unauthorized")}
+ if m.storageFailed{return pairView{},errors.New("binding persistence unavailable; restart to recover")}
  if r.Op=="pair_status"{return m.view(uid==1000),nil}
  if uid!=1000{return pairView{},errors.New("OEM UI only")}
  if r.Op=="pair_cancel"{
@@ -179,7 +182,7 @@ func(m *cloudManager)pair(ctx context.Context,epoch uint64,s cloudDisk){
  if started.Expires<=time.Now().Unix()||started.Expires>time.Now().Add(6*time.Minute).Unix(){return}
  if t:=time.Unix(started.Expires,0);t.Before(ch.expires){ch.expires=t}
  txt,e:=compactDescriptor(d);if e!=nil{return}
- png,e:=qrcode.Encode(txt,qrcode.Medium,288);if e!=nil{return}
+ png,e:=m.encodeQR(txt,qrcode.Medium,288);if e!=nil{return}
  m.mu.Lock();if m.epoch!=epoch||ctx.Err()!=nil{m.mu.Unlock();return}
  m.phase="ready";m.message="请使用搜狗之约 APP 扫码";m.png=png;m.expires=ch.expires.Unix();m.online=true;m.mu.Unlock()
  for time.Now().Before(ch.expires){
