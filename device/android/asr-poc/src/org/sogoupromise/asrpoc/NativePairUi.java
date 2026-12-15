@@ -14,7 +14,7 @@ import java.io.*;
 import java.lang.reflect.*;
 import java.util.*;
 
-/** Replace only the obsolete OEM MultiClientsSyncHelpFragment content. */
+/** Reuse the original OEM illustration and text styles with SogouPromise copy. */
 final class NativePairUi {
     private static final String CLASS="com.sogou.iot.b1pro.launcher.ui.setting.MultiClientsSyncHelpFragment";
     private static final Map<Object,Page> pages=new WeakHashMap<>();
@@ -38,14 +38,15 @@ final class NativePairUi {
                     // one ImageView followed by seven TextViews.
                     if(old.getChildCount()!=8||!(old.getChildAt(0) instanceof ImageView))throw new IOException("Unexpected help layout child count: "+old.getChildCount());
                     for(int i=1;i<8;i++)if(!(old.getChildAt(i) instanceof TextView))throw new IOException("Unexpected help text at "+i);
-                    log("v0.18.2 verified original help layout: 1 image + 7 text views");
+                    log("v0.18.3 verified original help layout: 1 image + 7 text views");
                     Page previous=pages.remove(p.thisObject);if(previous!=null)previous.close();
-                    // Keep the original ImageView and all seven original TextViews untouched.
+                    // Preserve the real image, text widgets and their OEM styles;
+                    // replace obsolete service copy rather than append a second guide.
                     Page page=new Page(a,scroll,old);
-                    old.addView(page.content,new LinearLayout.LayoutParams(-1,-2));
+                    page.attach(old);
                     pages.put(p.thisObject,page);
                     page.start();
-                }catch(Throwable e){log("v0.18.2 pair page refused: "+e.getClass().getSimpleName()+": "+e.getMessage());}
+                }catch(Throwable e){log("v0.18.3 pair page refused: "+e.getClass().getSimpleName()+": "+e.getMessage());}
             }
         });
         XposedBridge.hookMethod(destroyed,new XC_MethodHook(){
@@ -53,24 +54,29 @@ final class NativePairUi {
                 Page page=pages.remove(p.thisObject);if(page!=null)page.close();
             }
         });
-        log("v0.18.2 native multi-client sync page hook installed");
+        log("v0.18.3 native multi-client sync page hook installed");
     }
     private static void log(String s){
         try{XposedBridge.class.getMethod("log",String.class).invoke(null,"SogouASRProbe "+s);}catch(Exception ignored){}
     }
     private static final class Page {
         final Activity a;final ScrollView root;final LinearLayout content;
-        final EditText origin;final TextView status,info;final Button pair,verify,cancel,unbind;final ImageView qr;
+        final EditText origin;final TextView status;final Button pair,verify,cancel,unbind;final ImageView qr;
+        final TextView intro,heading,steps,serverHeading;final LinearLayout.LayoutParams statusParams;
+        final Set<String> markers=new HashSet<>();boolean pollNeeded;
         boolean closed,busy,initial=true,qrReady,ownAttempt;String lastPng="",phase="";
         final Runnable refresh=()->poll();
         Page(Activity activity,ScrollView scroll,LinearLayout original)throws Exception{
             a=activity;root=scroll;
             content=new LinearLayout(a);content.setOrientation(LinearLayout.VERTICAL);
-            TextView originalHeading=(TextView)original.getChildAt(7),originalBody=(TextView)original.getChildAt(6);
+            // OEM resource order: image, paragraph (cd), heading (ce),
+            // paragraph (cd), heading (ce), paragraph (cd), heading (ce), paragraph (cd).
+            intro=(TextView)original.getChildAt(1);heading=(TextView)original.getChildAt(2);
+            steps=(TextView)original.getChildAt(3);serverHeading=(TextView)original.getChildAt(4);
+            status=(TextView)original.getChildAt(5);
+            TextView originalBody=intro;
             LinearLayout.LayoutParams bodyParams=new LinearLayout.LayoutParams((LinearLayout.LayoutParams)originalBody.getLayoutParams());
-            LinearLayout.LayoutParams titleParams=new LinearLayout.LayoutParams((LinearLayout.LayoutParams)originalHeading.getLayoutParams());
-            TextView title=new TextView(a,null,0,0x7f1302cd);title.setText("搜狗之约");content.addView(title,titleParams);
-            info=new TextView(a,null,0,0x7f1302ce);info.setText("原厂图文说明如上。请使用搜狗之约 APP 扫码连接自己的 HTTPS 服务器。");content.addView(info,bodyParams);
+            statusParams=new LinearLayout.LayoutParams((LinearLayout.LayoutParams)status.getLayoutParams());
             // The actual original Wi-Fi password field, inflated without the fragment
             // or its listeners. Change only its input purpose and hint.
             View inputLayout=inflate("fragment_wifi_pwd");
@@ -82,7 +88,6 @@ final class NativePairUi {
             LinearLayout.LayoutParams fieldParams=new LinearLayout.LayoutParams(-1,-2);
             fieldParams.setMargins(bodyParams.leftMargin,dp(8),bodyParams.rightMargin,dp(8));
             content.addView(origin,fieldParams);
-            status=new TextView(a,null,0,0x7f1302ce);status.setText("正在读取后台服务");content.addView(status,new LinearLayout.LayoutParams(bodyParams));
             int pad=Math.max(bodyParams.leftMargin,bodyParams.rightMargin);
             qr=new ImageView(a);qr.setScaleType(ImageView.ScaleType.FIT_CENTER);
             qr.setBackgroundColor(0xffffffff);qr.setVisibility(View.GONE);
@@ -90,15 +95,26 @@ final class NativePairUi {
             int size=Math.min(dp(250),Math.max(dp(120),a.getResources().getDisplayMetrics().widthPixels-2*pad));
             LinearLayout.LayoutParams qlp=new LinearLayout.LayoutParams(size,size);qlp.gravity=Gravity.CENTER_HORIZONTAL;
             content.addView(qr,qlp);
-            pair=button("生成绑定二维码",true,bodyParams);verify=button("刷新",false,bodyParams);cancel=button("取消扫码",false,bodyParams);unbind=button("解除绑定",false,bodyParams);
+            View guide=inflate("fragment_guide"),guide2=inflate("fragment_guide");
+            pair=button(guide,"生成二维码",true,bodyParams);verify=button(guide,"刷新",false,bodyParams);cancel=button(guide2,"取消扫码",false,bodyParams);unbind=button(guide2,"解除绑定",true,bodyParams);
             pair.setOnClickListener(v->begin());verify.setOnClickListener(v->call("pair_verify",null,false));
             cancel.setOnClickListener(v->call("pair_cancel",null,false));
             unbind.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("解除绑定？")
                 .setMessage("仅解除本机与服务端的绑定，不删除录音。")
                 .setNegativeButton("取消",null).setPositiveButton("解除绑定",(d,w)->call("pair_unbind",null,true)).show());
             cancel.setVisibility(View.GONE);unbind.setVisibility(View.GONE);
-            TextView footer=new TextView(a,null,0,0x7f1302ce);footer.setText("当前版本仅验证绑定，不上传录音，不调用云端 AI。");content.addView(footer,new LinearLayout.LayoutParams(bodyParams));
-            content.setFocusableInTouchMode(true);content.requestFocus();
+            content.setFocusableInTouchMode(true);
+        }
+        void attach(LinearLayout original){
+            intro.setText("搜狗之约可将录音笔连接到你自己的服务器，在手机、平板和电脑上统一管理录音。");
+            heading.setText("搜狗之约 APP");
+            steps.setText("在浏览器中打开你的搜狗之约服务器，登录 APP 后进入设备管理，扫描录音笔上的二维码完成绑定。");
+            serverHeading.setText("服务器设置");
+            for(int i=original.getChildCount()-1;i>=5;i--)original.removeViewAt(i);
+            status.setText("正在读取连接状态");
+            content.addView(status,1,statusParams);
+            original.addView(content,new LinearLayout.LayoutParams(-1,-2));
+            // Do not force focus or open the keyboard on entering a bound page.
         }
         int dp(int n){return (int)(n*a.getResources().getDisplayMetrics().density+0.5f);}
         View inflate(String name)throws IOException{
@@ -106,10 +122,9 @@ final class NativePairUi {
             if(id==0)throw new IOException("OEM layout missing: "+name);
             return LayoutInflater.from(a).inflate(id,null,false);
         }
-        Button button(String label,boolean primary,LinearLayout.LayoutParams body)throws Exception{
+        Button button(View sample,String label,boolean primary,LinearLayout.LayoutParams body)throws Exception{
             // These are the actual primary and secondary buttons from fragment_guide.xml,
             // including OEM style 0x7f1300e5 and backgrounds 0x7f0800b4/0x7f0800b6.
-            View sample=inflate("fragment_guide");
             View view=sample.findViewById(primary?0x7f0a0104:0x7f0a00fc);
             if(!(view instanceof Button))throw new IOException("OEM guide button missing");
             Button b=(Button)view;ViewGroup.LayoutParams nativeParams=b.getLayoutParams();
@@ -119,7 +134,7 @@ final class NativePairUi {
             lp.gravity=Gravity.CENTER_HORIZONTAL;lp.setMargins(body.leftMargin,dp(8),body.rightMargin,dp(8));
             content.addView(b,lp);return b;
         }
-        void start(){marker("pair-v182-page.txt","opened native_original_8_views native_guide_buttons");log("v0.18.2 native pairing page attached");call("pair_verify",null,false);}
+        void start(){marker("pair-v183-page.txt","opened native_image native_text_styles native_guide_buttons");log("v0.18.3 native pairing page attached");call("pair_verify",null,false);}
         boolean live(){return !closed&&!a.isFinishing()&&!a.isDestroyed()&&root.isAttachedToWindow()&&root.isShown();}
         void close(){
             closed=true;MAIN.removeCallbacks(refresh);qr.setImageDrawable(null);lastPng="";
@@ -131,11 +146,11 @@ final class NativePairUi {
         }
         void poll(){
             if(closed)return;
-            if(live()&&!busy){
+            if(live()&&!busy&&pollNeeded){
                 PowerManager pm=(PowerManager)a.getSystemService(Context.POWER_SERVICE);
                 if(pm!=null&&pm.isInteractive())call("pair_status",null,false);
             }
-            MAIN.removeCallbacks(refresh);MAIN.postDelayed(refresh,2000);
+            MAIN.removeCallbacks(refresh);if(pollNeeded)MAIN.postDelayed(refresh,2000);
         }
         void begin(){
             if(busy||closed)return;
@@ -159,8 +174,8 @@ final class NativePairUi {
                     busy=false;
                     if(closed){if(ownAttempt)cancelLater();return;}
                     if(value!=null)render(value);
-                    else{status.setText("后台连接失败："+(error==null?"请重试":error));pair.setEnabled(true);verify.setEnabled(true);}
-                    MAIN.removeCallbacks(refresh);MAIN.postDelayed(refresh,2000);
+                    else{pollNeeded=false;status.setText("连接失败，请刷新重试");pair.setEnabled(true);verify.setEnabled(true);}
+                    MAIN.removeCallbacks(refresh);if(pollNeeded)MAIN.postDelayed(refresh,2000);
                 });
             },"SogouPairUI");t.setPriority(Thread.MIN_PRIORITY);t.start();
         }
@@ -168,6 +183,7 @@ final class NativePairUi {
             boolean bound=v.optBoolean("bound"),online=v.optBoolean("online");phase=v.optString("state");
             boolean pending=phase.equals("recovering")||phase.equals("binding");
             boolean running=phase.equals("starting")||phase.equals("ready")||phase.equals("checking")||phase.equals("cancelling")||phase.equals("unbinding")||phase.equals("binding");
+            pollNeeded=running;
             if(initial){origin.setText(v.optString("server_origin"));initial=false;}
             pair.setVisibility(bound?View.GONE:View.VISIBLE);
             origin.setEnabled(!bound&&!pending&&!running);
@@ -176,7 +192,12 @@ final class NativePairUi {
             cancel.setVisibility(phase.equals("starting")||phase.equals("ready")?View.VISIBLE:View.GONE);
             unbind.setVisibility(bound?View.VISIBLE:View.GONE);unbind.setEnabled(!running);
             String text=bound?(online?"已绑定 · 在线":"已绑定 · 暂未确认在线"):pending?"正在确认绑定":phase.equals("ready")?"请使用 APP 扫码":running?"连接中":"尚未绑定";
-            status.setText(text+"\n"+v.optString("message",""));
+            // Keep the consumer-facing page concise; detailed model compatibility
+            // diagnostics remain in Agent status, not in the original-style guide.
+            String message=v.optString("message","");
+            String display=bound?text:phase.equals("ready")?"请使用搜狗之约 APP 扫码":text;
+            if(!bound&&!running&&!message.isEmpty()&&!pending)display+="\n"+message;
+            if(!display.contentEquals(status.getText()))status.setText(display);
             String png=v.optString("qr_png","");
             if(phase.equals("ready")&&v.optLong("expires")>System.currentTimeMillis()/1000L&&!png.isEmpty()&&png.length()<=60000){
                 try{
@@ -187,16 +208,18 @@ final class NativePairUi {
                         qr.setImageBitmap(bitmap);lastPng=png;
                     }
                     qr.setVisibility(View.VISIBLE);
-                    if(!qrReady){qrReady=true;marker("pair-v182-qr.txt","ready");}
+                    if(!qrReady){qrReady=true;marker("pair-v183-qr.txt","ready");}
                 }catch(Exception e){qr.setVisibility(View.GONE);lastPng="";}
             }else{qr.setVisibility(View.GONE);qr.setImageDrawable(null);lastPng="";qrReady=false;}
-            if(bound&&online){ownAttempt=false;marker("pair-v182-bound.txt","verified "+v.optString("device_id"));}
+            if(bound&&online){ownAttempt=false;marker("pair-v183-bound.txt","verified "+v.optString("device_id"));}
         }
         void marker(String name,String value){
             File f=new File(a.getFilesDir(),"sogoupromise-asr-poc/"+name);
-            if(f.exists())return;
-            try(FileOutputStream out=new FileOutputStream(f)){out.write((value+" pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));}
-            catch(IOException ignored){}
+            if(!markers.add(name))return;
+            Thread t=new Thread(()->{
+                try(FileOutputStream out=new FileOutputStream(f)){out.write((value+" pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));}
+                catch(IOException ignored){}
+            },"SogouPairMarker");t.setPriority(Thread.MIN_PRIORITY);t.start();
         }
     }
 }
