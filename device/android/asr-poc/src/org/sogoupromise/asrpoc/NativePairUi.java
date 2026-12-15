@@ -28,14 +28,17 @@ final class NativePairUi {
             @Override protected void afterHookedMethod(MethodHookParam p){
                 try{
                     View root=(View)p.args[0];
-                    if(!(root instanceof ScrollView))return;
-                    ScrollView scroll=(ScrollView)root;
-                    if(scroll.getChildCount()!=1||!(scroll.getChildAt(0) instanceof LinearLayout))return;
-                    LinearLayout old=(LinearLayout)scroll.getChildAt(0);
-                    if(old.getChildCount()!=7||!(old.getChildAt(0) instanceof ImageView))return;
-                    for(int i=1;i<7;i++)if(!(old.getChildAt(i) instanceof TextView))return;
                     Activity a=(Activity)activity.invoke(p.thisObject);
                     if(a==null||!a.getPackageName().equals("com.sogou.iot.dolphin.launcher"))return;
+                    if(!(root instanceof ScrollView))throw new IOException("Unexpected root: "+root.getClass().getName());
+                    ScrollView scroll=(ScrollView)root;
+                    if(scroll.getChildCount()!=1||!(scroll.getChildAt(0) instanceof LinearLayout))throw new IOException("Unexpected scroll content");
+                    LinearLayout old=(LinearLayout)scroll.getChildAt(0);
+                    // Verified against E2 APK fragment_multi_client_sync_help.xml:
+                    // one ImageView followed by seven TextViews.
+                    if(old.getChildCount()!=8||!(old.getChildAt(0) instanceof ImageView))throw new IOException("Unexpected help layout child count: "+old.getChildCount());
+                    for(int i=1;i<8;i++)if(!(old.getChildAt(i) instanceof TextView))throw new IOException("Unexpected help text at "+i);
+                    log("v0.18.1 verified original help layout: 1 image + 7 text views");
                     Page previous=pages.remove(p.thisObject);if(previous!=null)previous.close();
                     Page page=new Page(a,scroll);
                     ViewGroup.LayoutParams lp=old.getLayoutParams();
@@ -43,7 +46,7 @@ final class NativePairUi {
                     try{scroll.addView(page.content,lp);}catch(Throwable error){scroll.addView(old,lp);throw error;}
                     pages.put(p.thisObject,page);
                     page.start();
-                }catch(Throwable e){log("v0.18 pair page refused: "+e.getClass().getSimpleName());}
+                }catch(Throwable e){log("v0.18.1 pair page refused: "+e.getClass().getSimpleName()+": "+e.getMessage());}
             }
         });
         XposedBridge.hookMethod(destroyed,new XC_MethodHook(){
@@ -51,7 +54,7 @@ final class NativePairUi {
                 Page page=pages.remove(p.thisObject);if(page!=null)page.close();
             }
         });
-        log("v0.18 native multi-client sync page hook installed");
+        log("v0.18.1 native multi-client sync page hook installed");
     }
     private static void log(String s){
         try{XposedBridge.class.getMethod("log",String.class).invoke(null,"SogouASRProbe "+s);}catch(Exception ignored){}
@@ -91,7 +94,7 @@ final class NativePairUi {
         int dp(int n){return (int)(n*a.getResources().getDisplayMetrics().density+0.5f);}
         TextView text(String s,int size){TextView t=new TextView(a);t.setText(s);t.setTextColor(0xffeeeeee);t.setTextSize(size);t.setPadding(0,dp(6),0,dp(6));return t;}
         Button button(String s){Button b=new Button(a);b.setAllCaps(false);b.setText(s);b.setTextSize(14);content.addView(b,new LinearLayout.LayoutParams(-1,-2));return b;}
-        void start(){marker("pair-v18-page.txt","opened");call("pair_verify",null,false);}
+        void start(){marker("pair-v181-page.txt","opened");log("v0.18.1 native pairing page attached");call("pair_verify",null,false);}
         boolean live(){return !closed&&!a.isFinishing()&&!a.isDestroyed()&&root.isAttachedToWindow()&&root.isShown();}
         void close(){
             closed=true;MAIN.removeCallbacks(refresh);qr.setImageDrawable(null);lastPng="";
@@ -158,10 +161,10 @@ final class NativePairUi {
                         qr.setImageBitmap(bitmap);lastPng=png;
                     }
                     qr.setVisibility(View.VISIBLE);
-                    if(!qrReady){qrReady=true;marker("pair-v18-qr.txt","ready");}
+                    if(!qrReady){qrReady=true;marker("pair-v181-qr.txt","ready");}
                 }catch(Exception e){qr.setVisibility(View.GONE);lastPng="";}
             }else{qr.setVisibility(View.GONE);qr.setImageDrawable(null);lastPng="";qrReady=false;}
-            if(bound&&online){ownAttempt=false;marker("pair-v18-bound.txt","verified "+v.optString("device_id"));}
+            if(bound&&online){ownAttempt=false;marker("pair-v181-bound.txt","verified "+v.optString("device_id"));}
         }
         void marker(String name,String value){
             File f=new File(a.getFilesDir(),"sogoupromise-asr-poc/"+name);
