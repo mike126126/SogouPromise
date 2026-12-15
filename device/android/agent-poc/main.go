@@ -13,6 +13,7 @@ import (
  "os/exec"
  "os/signal"
  "path/filepath"
+ "runtime"
  "strconv"
  "strings"
  "syscall"
@@ -152,6 +153,11 @@ func serve()error{
 func supervise(module string)error{
  if os.Getuid()!=0{return errors.New("supervisor must be root")}
  if module!="/data/adb/modules/sogoupromise_agent_poc"{return errors.New("unexpected module location")}
+ // Keep the thread that creates the worker alive for Linux Pdeathsig.
+ runtime.LockOSThread()
+ defer runtime.UnlockOSThread()
+ parent,e:=os.Lstat("/data/local");if e!=nil||!parent.IsDir()||parent.Mode().Perm()&0022!=0{return errors.New("unsafe /data/local")}
+ pstat,ok:=parent.Sys().(*syscall.Stat_t);if !ok||pstat.Uid!=0{return errors.New("unexpected /data/local owner")}
  if e:=os.Mkdir(stateDir,0700);e!=nil&&!os.IsExist(e){return e}
  st,e:=os.Lstat(stateDir);if e!=nil||!st.IsDir()||st.Mode()&os.ModeSymlink!=0{return errors.New("unsafe state path")}
  stat,ok:=st.Sys().(*syscall.Stat_t);if !ok||(stat.Uid!=0&&stat.Uid!=workerUID){return errors.New("unexpected state owner")}
@@ -162,8 +168,6 @@ func supervise(module string)error{
  delay:=time.Second;failures:=0
  // The unprivileged child cannot traverse /data/adb. Install a root-owned
  // executable under a checked, non-writable parent, then exec after dropping UID.
- parent,e:=os.Lstat("/data/local");if e!=nil||!parent.IsDir()||parent.Mode().Perm()&0022!=0{return errors.New("unsafe /data/local")}
- pstat,ok:=parent.Sys().(*syscall.Stat_t);if !ok||pstat.Uid!=0{return errors.New("unexpected /data/local owner")}
  src,e:=os.Open(filepath.Join(module,"bin/sogoupromise-agent"));if e!=nil{return e};defer src.Close()
  tmp,e:=os.CreateTemp("/data/local",".sogoupromise-agent-bin-");if e!=nil{return e}
  defer os.Remove(tmp.Name());defer tmp.Close()
