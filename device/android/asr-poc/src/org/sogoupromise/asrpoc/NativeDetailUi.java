@@ -94,7 +94,11 @@ final class NativeDetailUi {
         }
         void start(){handler.post(tick);}
         void close(){closed=true;handler.removeCallbacksAndMessages(null);removeTranscript();}
-        boolean live(){return !closed&&!a.isFinishing()&&!a.isDestroyed()&&root.isAttachedToWindow()&&root.isShown();}
+        boolean live(){
+            PowerManager pm=(PowerManager)a.getSystemService(Context.POWER_SERVICE);
+            return !closed&&!a.isFinishing()&&!a.isDestroyed()&&root.isAttachedToWindow()&&root.isShown()
+                &&root.getWindowVisibility()==View.VISIBLE&&pm!=null&&pm.isInteractive();
+        }
         Key current()throws Exception{
             if(getView.invoke(fragment)!=root)return null;
             Object s=detailSession.get(fragment);
@@ -105,7 +109,7 @@ final class NativeDetailUi {
             String language=str(getSourceLanguage.invoke(s)).toLowerCase(Locale.ROOT);
             if(!language.isEmpty()&&!language.startsWith("zh"))return null;
             String target=str(getTargetLanguage.invoke(s));
-            if(!target.isEmpty()&&!target.equalsIgnoreCase("null")&&!target.equalsIgnoreCase(language))return null;
+            if(!target.isEmpty()&&!target.equalsIgnoreCase("null")&&!target.toLowerCase(Locale.ROOT).startsWith("zh"))return null;
             String p=str(getRecognizePath.invoke(s));
             if(!p.startsWith("/"))return null;
             File file=new File(p).getCanonicalFile();if(!file.isFile())return null;
@@ -113,7 +117,7 @@ final class NativeDetailUi {
         }
         boolean canOwn(){
             return bar.getVisibility()==View.VISIBLE&&button.getVisibility()==View.VISIBLE&&
-                (owned||originalLabel.contentEquals(button.getText()));
+                (originalLabel.contentEquals(button.getText())||(owned&&Arrays.asList("查看文字","转写中","未完成","准备中").contains(button.getText().toString())));
         }
         void rebind(){
             if(closed)return;
@@ -125,7 +129,7 @@ final class NativeDetailUi {
         void poll(){
             if(closed)return;
             handler.postDelayed(tick,2000L);
-            if(!live()){removeTranscript();return;}
+            if(!live())return;
             try{
                 if(!canOwn()){removeTranscript();return;}
                 if(!owned)bind();
@@ -148,9 +152,9 @@ final class NativeDetailUi {
                         try{
                             if(!snapshot.same(current())||!snapshot.same(key))return;
                             state=answer;
-                            if(answer!=null&&!"idle".equals(answer.phase))preparing=false;
+                            if(answer!=null&&(!"idle".equals(answer.phase)||(!"本地离线转写".equals(answer.info)&&SystemClock.elapsedRealtime()-submittedAt>2000L)))preparing=false;
                             if(preparing&&SystemClock.elapsedRealtime()-submittedAt>120000L)preparing=false;
-                            if(canOwn()){render();marker("ready-v151-ui.txt","session_id="+snapshot.id+" pid="+android.os.Process.myPid());}
+                            if(canOwn()){render();if(answer!=null&&answer.entry!=null)marker("ready-v151-ui.txt","session_id="+snapshot.id+" pid="+android.os.Process.myPid());}
                         }catch(Throwable ignored){}
                     });
                 },"SogouDetailRead");worker.setPriority(Thread.MIN_PRIORITY);worker.start();
