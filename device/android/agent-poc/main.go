@@ -20,7 +20,7 @@ import (
  "time"
 )
 
-const version = "0.19.1-poc"
+const version = "0.19.2-poc"
 const socket = "@org.sogoupromise.agent.v16"
 const stateDir = "/data/local/sogoupromise-agent-v16"
 const workerBinary = "/data/local/sogoupromise-agent-v16-bin"
@@ -67,6 +67,7 @@ type response struct {
  Tasks []task `json:"tasks,omitempty"`
  Recordings []recordingTask `json:"recordings,omitempty"`
  Pair *pairView `json:"pair,omitempty"`
+ Sync *syncProgress `json:"sync,omitempty"`
 }
 func validID(s string) bool {
  if len(s)<1||len(s)>64{return false}
@@ -190,6 +191,11 @@ func serve()error{
  // Abstract Unix socket, no TCP listener. Verify client UID using SO_PEERCRED.
  l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:socket,Net:"unix"});if e!=nil{return e};defer l.Close()
  spool,se:=startSpool(stateDir);if se!=nil{log.Print("Private sync spool unavailable; local tasks remain active")}else{defer spool.Close()}
+ var runner *syncRunner
+ if cloud!=nil{
+  candidate:=&syncRunner{dir:stateDir,cloud:cloud}
+  listener,err:=candidate.start();if err!=nil{log.Print("Sync runner unavailable")}else{runner=candidate;defer listener.Close()}
+ }
  sig:=make(chan os.Signal,1);signal.Notify(sig,syscall.SIGTERM,syscall.SIGINT);defer signal.Stop(sig)
  go func(){<-sig;l.Close()}()
  for{
@@ -202,6 +208,10 @@ func serve()error{
     if strings.HasPrefix(r.Op,"pair_"){
      reply:=response{Version:version,UID:os.Getuid(),PID:os.Getpid()}
      if cloud==nil{reply.Error="cloud binding unavailable"}else{v,err:=cloud.command(r,uid);if err!=nil{reply.Error=err.Error()}else{reply.OK=true;reply.Pair=&v}}
+     _=json.NewEncoder(c).Encode(reply)
+    }else if strings.HasPrefix(r.Op,"sync_"){
+     reply:=response{Version:version,UID:os.Getuid(),PID:os.Getpid()}
+     if runner==nil{reply.Error="sync unavailable"}else{v,err:=runner.command(r,uid);if err!=nil{reply.Error=err.Error()}else{v.Name="";v.Created="";reply.OK=true;reply.Sync=&v}}
      _=json.NewEncoder(c).Encode(reply)
     }else{_ = json.NewEncoder(c).Encode(handle(&s,stateDir,r,uid))}
    }
@@ -271,7 +281,8 @@ func main(){
  switch os.Args[1]{
  case "serve":e=serve()
  case "supervise":if len(os.Args)!=3{log.Fatal("module path required")};e=supervise(os.Args[2])
- case "status","pair_status":e=client(request{Op:os.Args[1]})
+ case "status","pair_status","sync_status":e=client(request{Op:os.Args[1]})
+ case "sync_arm":if len(os.Args)!=3{log.Fatal("record ID required")};e=client(request{Op:"sync_arm",ID:os.Args[2]})
  case "test_enqueue","test_remove":
   if len(os.Args)!=3{log.Fatal("test ID required")};e=client(request{Op:os.Args[1],ID:os.Args[2]})
  case "test_config":
