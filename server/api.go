@@ -40,6 +40,7 @@ func(a *api)ServeHTTP(w http.ResponseWriter,r *http.Request){
  case "/v2/pair/poll":a.pollPair(w,r)
  case "/v2/pair/cancel":a.cancelPair(w,r)
  case "/v2/device/status":a.deviceStatus(w,r)
+ case "/v2/device/identity":a.deviceIdentity(w,r)
  case "/v2/device/unbind":a.deviceUnbind(w,r)
  case "/v2/admin/pair/approve":a.approvePair(w,r)
  case "/v1/admin/devices/revoke":a.revoke(w,r)
