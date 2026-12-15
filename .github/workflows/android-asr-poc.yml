@@ -78,11 +78,11 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="26" android:versionName="0.19.2-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="27" android:versionName="0.19.3-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
-                  <meta-data android:name="xposeddescription" android:value="One-shot local ASR benchmark; no recording database writes"/>
+                  <meta-data android:name="xposeddescription" android:value="Local ASR and opt-in guarded cloud synchronization; no recording database writes"/>
                   <meta-data android:name="xposedminversion" android:value="82"/>
               </application>
           </manifest>
@@ -160,11 +160,11 @@ jobs:
           bash -n "$W/module/customize.sh"
           bash -n "$W/module/uninstall.sh"
           (cd "$W/module" && zip -qr "$OUT/SogouPromise-Agent-Magisk.zip" .)
-          cp "$SRC/install-upload-test.sh" "$OUT/"
-          bash -n "$OUT/install-upload-test.sh"
-          (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt SogouPromise-Agent-Magisk.zip install-upload-test.sh > SHA256SUMS)
+          cp "$SRC/install-auto-sync-test.sh" "$OUT/"
+          bash -n "$OUT/install-auto-sync-test.sh"
+          (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt SogouPromise-Agent-Magisk.zip install-auto-sync-test.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-Agent-v0.19.2
+          name: SogouPromise-Agent-v0.19.3-Auto-Sync-Preview
           path: asr-output/
           retention-days: 7
