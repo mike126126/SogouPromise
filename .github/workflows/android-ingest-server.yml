@@ -22,6 +22,10 @@ jobs:
         run: |
           set -euo pipefail
           diff -qr frontend/app server/pwa_app
+          test "$(git hash-object server/pwa_app/device-e1.webp)" = 20e7325a043fca5821fd18b0364da5e19a74f93d
+          test "$(git hash-object server/pwa_app/device-e2.webp)" = 7b89434339d8acb8013edfcada4ccab3794342b8
+          grep -Fq "device-e2.webp" server/pwa_app/app.js
+          grep -Fq "device-e2.webp" server/pwa_app/sw.js
           cd server
           export CGO_ENABLED=0 GOFLAGS=-mod=readonly
           go mod verify
@@ -46,7 +50,7 @@ jobs:
           sha256sum sogoupromise-linux-* SOURCE_COMMIT > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-Android-Ingest-Server-v0.19.2-Preview
+          name: SogouPromise-Server-v0.19.2-Device-Photo-Fix
           path: android-ingest-server-preview/
           retention-days: 7
   transport:

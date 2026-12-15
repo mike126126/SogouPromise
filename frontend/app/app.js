@@ -74,8 +74,9 @@ function navButton(p,ic,label){return '<button class="nav-button '+(state.page==
 function recorderModel(d){const m=d?.model;return m===undefined||m===null||m===''?'E1':['E1','E2','S1'].includes(m)?m:''}
 function recorderLabel(d){const m=recorderModel(d);return m?'搜狗 '+m:'搜狗录音笔'}
 function recorderImage(d,cls,w,h){
- if(recorderModel(d)==='E1')return '<img class="'+cls+'" src="device-e1.webp" alt="'+esc(recorderLabel(d))+'" width="'+w+'" height="'+h+'">';
- // No E2/S1 product image has been approved for distribution; use a neutral device icon.
+ const model=recorderModel(d),photo=model==='E1'?'device-e1.webp':model==='E2'?'device-e2.webp':'';
+ if(photo)return '<img class="'+cls+'" src="'+photo+'" alt="'+esc(recorderLabel(d))+'" width="'+w+'" height="'+h+'">';
+ // Models without an available product image use a neutral device icon.
  return '<span class="'+cls+' recorder-generic" role="img" aria-label="'+esc(recorderLabel(d))+'">'+icon('device')+'</span>';
 }
 function boundRecorderDevices(){return remoteDevices.filter(d=>!d.revoked).slice(0,3)}
