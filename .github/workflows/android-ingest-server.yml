@@ -41,11 +41,12 @@ jobs:
             CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOFLAGS=-mod=readonly go build -trimpath -ldflags='-s -w -buildid=' -o "$OUT/sogoupromise-linux-$arch" .
           done
           cd "$OUT"
+          test "$(./sogoupromise-linux-amd64 --schema-version)" = 13
           printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
           sha256sum sogoupromise-linux-* SOURCE_COMMIT > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-Android-Ingest-Server-Preview
+          name: SogouPromise-Android-Ingest-Server-v0.19.2-Preview
           path: android-ingest-server-preview/
           retention-days: 7
   transport:
