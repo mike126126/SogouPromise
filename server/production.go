@@ -105,7 +105,7 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/v1/admin/login", "/v2/admin/pair/approve", "/v1/admin/devices/revoke",
 		"/v2/pair/start", "/v2/pair/poll", "/v2/pair/cancel", "/v1/devices/enroll",
-		"/v2/device/status", "/v2/device/unbind",
+		"/v2/device/status", "/v2/device/identity", "/v2/device/unbind",
 		"/v1/uploads/status", "/v1/uploads/chunk", "/v1/uploads/commit":
 		p.api.ServeHTTP(w, r)
 	case "/v1/admin/devices":
