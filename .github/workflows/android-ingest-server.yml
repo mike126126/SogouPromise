@@ -26,6 +26,21 @@ jobs:
           test "$(git hash-object server/pwa_app/device-e2.webp)" = 7b89434339d8acb8013edfcada4ccab3794342b8
           grep -Fq "device-e2.webp" server/pwa_app/app.js
           grep -Fq "device-e2.webp" server/pwa_app/sw.js
+          node <<'JS'
+          const fs=require('fs'),vm=require('vm'),assert=require('assert');
+          const src=fs.readFileSync('server/pwa_app/app.js','utf8');
+          const fn=src.match(/function recorderImage\(d,cls,w,h\)\{[\s\S]*?\n\}/);
+          assert(fn,'shared device-photo helper');
+          const c={recorderModel:d=>d.model,recorderLabel:d=>'搜狗 '+d.model,esc:s=>s,icon:()=>'<svg></svg>'};
+          vm.createContext(c);vm.runInContext(fn[0],c);
+          for(const model of ['E1','E2'])for(const cls of ['device-photo','device-preview-photo','bound-recorder-photo']){
+            const html=c.recorderImage({model},cls,59,120);
+            assert(html.includes('src="device-'+model.toLowerCase()+'.webp"'));
+            assert(html.includes('class="'+cls+'"'));
+          }
+          assert(c.recorderImage({model:'S1'},'device-photo',59,120).includes('recorder-generic'));
+          console.log('E1/E2 shared photo mapping passed');
+          JS
           cd server
           export CGO_ENABLED=0 GOFLAGS=-mod=readonly
           go mod verify
