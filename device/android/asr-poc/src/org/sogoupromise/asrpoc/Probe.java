@@ -38,7 +38,7 @@ public final class Probe implements IXposedHookLoadPackage {
         worker.setPriority(Thread.MIN_PRIORITY);worker.start();
     }
 
-    private static boolean startSelected(ClassLoader cl,Activity activity,java.util.List<String> ids){
+    private static boolean startSelected(ClassLoader cl,Activity activity,HistoryImport.Entry entry){
         android.content.Context app=activity.getApplicationContext();
         File queue=new File(app.getFilesDir(),"sogoupromise-asr-poc/queue-v11");
         if(unsafeEngine||!queue.isDirectory()||!PowerPolicy.allowed()||!RUNNING.compareAndSet(false,true))return false;
@@ -48,7 +48,7 @@ public final class Probe implements IXposedHookLoadPackage {
                 RecordingGuard guard=new RecordingGuard((android.media.AudioManager)app.getSystemService(android.content.Context.AUDIO_SERVICE),app.getPackageName());
                 PowerPolicy.Lease power=new PowerPolicy.Lease(app);
                 try{
-                    HistoryImport.submit(app,queue,new java.util.ArrayList<>(ids),()->{
+                    HistoryImport.submit(app,queue,java.util.Collections.singletonList(entry.id),entry,()->{
                         if(guard.paths.isEmpty())guard.discover();guard.check();power.check();
                     });
                 }finally{
@@ -67,7 +67,7 @@ public final class Probe implements IXposedHookLoadPackage {
     }
 
     public Probe() {
-        diagnostic("v0.15 entry constructed");
+        diagnostic("v0.15.1 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -103,9 +103,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         OemRecordingState.attach(a);
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v15.txt");
+                        File marker = new File(dir, "ready-v151.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.15 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.15.1 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File queue=new File(dir,"queue-v11");
@@ -140,8 +140,8 @@ public final class Probe implements IXposedHookLoadPackage {
             });
             diagnostic("hook installed: " + resume.getDeclaringClass().getName() + ".onResume");
             if("com.sogou.iot.dolphin.launcher".equals(p.packageName)){
-                try{HistoryUi.install(p.classLoader,(activity,ids)->startSelected(p.classLoader,activity,ids));
-                    diagnostic("v0.15 record list hook installed");
+                try{NativeDetailUi.install(p.classLoader,(activity,entry)->startSelected(p.classLoader,activity,entry));
+                    diagnostic("v0.15.1 native detail hook installed");
                 }catch(Throwable e){diagnostic("History UI hook unavailable: "+e);}
             }
         } catch (Throwable e) {
@@ -318,7 +318,7 @@ public final class Probe implements IXposedHookLoadPackage {
             if(queued&&safe&&("resume_wait_timeout".equals(last.optString("status"))||"recording_guard_unavailable".equals(last.optString("status"))||"recording_guard_stop".equals(last.optString("status")))){
                 progress(dir,cp,"deferred");return false;
             }
-            JSONObject finalReport=new JSONObject().put("version","0.15-poc")
+            JSONObject finalReport=new JSONObject().put("version","0.15.1-poc")
                 .put("status",last.optString("status","error")).put("audio_ms",cp.samples*1000/16000)
                 .put("confirmed_audio_ms",cp.next*1000/16000).put("segments",cp.confirmed)
                 .put("segment_count",cp.confirmed.length()).put("transcript",cp.transcript())
@@ -333,7 +333,7 @@ public final class Probe implements IXposedHookLoadPackage {
         }catch(Throwable e){
             diagnostic("Job error: "+e);
             try{
-                JSONObject failure=new JSONObject().put("version","0.15-poc").put("status","error")
+                JSONObject failure=new JSONObject().put("version","0.15.1-poc").put("status","error")
                     .put("error",e.toString()).put("attempts",attempts);
                 if(cp!=null)failure.put("confirmed_audio_ms",cp.next*1000/16000)
                     .put("segments",cp.confirmed).put("transcript",cp.transcript());
@@ -404,7 +404,7 @@ public final class Probe implements IXposedHookLoadPackage {
             diagnostic("Queue start "+job.getName());
             File work=new File(job,"working.wav");
             if(!work.isFile()){
-                writeAtomic(result,new JSONObject().put("version","0.15-poc").put("status","error").put("error","Queue input fingerprint mismatch"));
+                writeAtomic(result,new JSONObject().put("version","0.15.1-poc").put("status","error").put("error","Queue input fingerprint mismatch"));
                 continue;
             }
             if(!runJob(cl,context,job,work,true)){
@@ -440,7 +440,7 @@ public final class Probe implements IXposedHookLoadPackage {
         PowerPolicy.Lease power=new PowerPolicy.Lease(context);
         try (Wav wav = new Wav(work)) {
             wav.seekSample(cp.next);
-            report.put("version","0.15-poc").put("audio_ms",wav.samples*1000L/16000)
+            report.put("version","0.15.1-poc").put("audio_ms",wav.samples*1000L/16000)
                   .put("segments",segments).put("attempt_start_ms",cp.next*1000/16000).put("rss_before_kib",baseline)
                   .put("engine_mode",reuse?"reuse_per_job":"new_per_segment")
                   .put("memory_before",memory()).put("recording_guard","oem_android_and_alsa_capture_poll");
