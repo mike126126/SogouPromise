@@ -20,7 +20,7 @@ import (
  "time"
 )
 
-const version = "0.16-poc"
+const version = "0.17-poc"
 const socket = "@org.sogoupromise.agent.v16"
 const stateDir = "/data/local/sogoupromise-agent-v16"
 const workerBinary = "/data/local/sogoupromise-agent-v16-bin"
@@ -36,15 +36,24 @@ type task struct {
  ID string `json:"id"`
  State string `json:"state"`
 }
+type recordingTask struct {
+ ID string `json:"id"`
+ Fingerprint string `json:"fingerprint"`
+ Engine string `json:"engine"`
+ State string `json:"state"`
+}
 type state struct {
  Config config `json:"config"`
  Tasks []task `json:"tasks"`
+ Recordings []recordingTask `json:"recordings,omitempty"`
 }
 type request struct {
  Op string `json:"op"`
  ID string `json:"id,omitempty"`
  Engine string `json:"engine,omitempty"`
  Revision uint64 `json:"revision,omitempty"`
+ Fingerprint string `json:"fingerprint,omitempty"`
+ Result string `json:"result,omitempty"`
 }
 type response struct {
  OK bool `json:"ok"`
@@ -54,16 +63,35 @@ type response struct {
  UID int `json:"uid"`
  Config *config `json:"config,omitempty"`
  Tasks []task `json:"tasks,omitempty"`
+ Recordings []recordingTask `json:"recordings,omitempty"`
 }
 func validID(s string) bool {
  if len(s)<1||len(s)>64{return false}
  for _,r:=range s {if !(r>='a'&&r<='z'||r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='-'||r=='_'){return false}}
  return true
 }
+func validRecordingID(s string) bool {
+ if len(s)<1||len(s)>20{return false}
+ for _,c:=range s{if c<'0'||c>'9'{return false}}
+ return s!="0"
+}
+func validFingerprint(s string)bool{
+ if len(s)!=64{return false}
+ for _,c:=range s{if !(c>='0'&&c<='9'||c>='a'&&c<='f'){return false}}
+ return true
+}
+func validRecording(t recordingTask)bool{
+ if !validRecordingID(t.ID)||!validFingerprint(t.Fingerprint){return false}
+ if t.Engine=="cloud"{return t.State=="waiting_cloud"}
+ if t.Engine!="local"{return false}
+ return t.State=="pending_local"||t.State=="local_done"||t.State=="local_failed"||t.State=="duplicate_audio"
+}
 func validState(s state) bool {
  if s.Config.Schema!=1||s.Config.Revision==0||(s.Config.Engine!="local"&&s.Config.Engine!="cloud")||len(s.Tasks)>128{return false}
  seen:=map[string]bool{}
  for _,t:=range s.Tasks{if !validID(t.ID)||t.State!="test_pending"||seen[t.ID]{return false};seen[t.ID]=true}
+ if len(s.Recordings)>128{return false};seen=map[string]bool{}
+ for _,t:=range s.Recordings{if !validRecording(t)||seen[t.ID]{return false};seen[t.ID]=true}
  return true
 }
 func persist(dir string,s state) error {
@@ -101,17 +129,37 @@ func readFrame(r io.Reader,v interface{})error{
 }
 func handle(s *state,dir string,r request,uid uint32)response{
  fail:=func(m string)response{return response{Error:m,UID:os.Getuid()}}
- ok:=func()response{return response{OK:true,Version:version,PID:os.Getpid(),UID:os.Getuid(),Config:&s.Config,Tasks:s.Tasks}}
+ ok:=func()response{return response{OK:true,Version:version,PID:os.Getpid(),UID:os.Getuid(),Config:&s.Config,Tasks:s.Tasks,Recordings:s.Recordings}}
  if uid!=0&&uid!=1000{return fail("unauthorized peer")}
  switch r.Op{
  case "status":return ok()
+ case "record_offer","record_result":
+  if uid!=1000{return fail("OEM bridge only")}
+  if !validRecordingID(r.ID)||!validFingerprint(r.Fingerprint){return fail("invalid recording identity")}
  case "test_enqueue","test_remove","test_config":
   // Only root diagnostics can mutate synthetic test data. No real ASR work.
   if uid!=0{return fail("root diagnostics only")}
  default:return fail("unsupported operation")
  }
- next:=*s;next.Tasks=append([]task{},s.Tasks...)
+ next:=*s;next.Tasks=append([]task{},s.Tasks...);next.Recordings=append([]recordingTask{},s.Recordings...)
  switch r.Op{
+ case "record_offer":
+  for _,t:=range next.Recordings{if t.ID==r.ID{
+   if t.Fingerprint!=r.Fingerprint{return fail("recording identity conflict")}
+   return ok()
+  }}
+  if len(next.Recordings)>=128{return fail("recording ledger full")}
+  phase:="pending_local";if next.Config.Engine=="cloud"{phase="waiting_cloud"}
+  next.Recordings=append(next.Recordings,recordingTask{ID:r.ID,Fingerprint:r.Fingerprint,Engine:next.Config.Engine,State:phase})
+ case "record_result":
+  found:=false
+  for i,t:=range next.Recordings{if t.ID==r.ID{
+   if t.Fingerprint!=r.Fingerprint{return fail("recording identity conflict")}
+   if t.State==r.Result{return ok()}
+   if t.State!="pending_local"||t.Engine!="local"||(r.Result!="local_done"&&r.Result!="local_failed"&&r.Result!="duplicate_audio"){return fail("invalid result transition")}
+   next.Recordings[i].State=r.Result;found=true;break
+  }}
+  if !found{return fail("recording not offered")}
  case "test_enqueue":
   if !validID(r.ID){return fail("invalid ID")}
   for _,t:=range next.Tasks{if t.ID==r.ID{return ok()}}
