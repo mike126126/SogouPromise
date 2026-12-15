@@ -59,7 +59,7 @@ public final class Probe implements IXposedHookLoadPackage {
                 }
                 RecordingGuard guard=guardFor(app);
                 if(selected==null){
-                    CloudSpool.baseline(app,guard::check);
+                    try{CloudSpool.baseline(app,guard::check);}catch(Exception deferred){diagnostic("Spool baseline deferred");}
                     JSONObject state=AgentProbe.request(new JSONObject().put("op","status"));
                     // Reconcile durable pending manual and automatic jobs, even after OEM restart.
                     for(HistoryImport.Entry e:HistoryImport.catalog(app)){
@@ -116,7 +116,7 @@ public final class Probe implements IXposedHookLoadPackage {
                         AutoDispatch.result(e,phase);
                     }else {retry=true;if(powerDeferred||unsafeEngine)break;}
                 }
-                if(selected==null&&!unsafeEngine&&!powerDeferred&&PowerPolicy.allowed()){
+                if(selected==null&&!unsafeEngine&&!powerDeferred&&PowerPolicy.allowed()&&new File(AutoDispatch.privateDir(app),"spool-v19-enabled").isFile()&&!new File(AutoDispatch.privateDir(app),"spool-v19-report.json").isFile()){
                     PowerPolicy.Lease power=new PowerPolicy.Lease(app);
                     try{CloudSpool.reconcile(app,queue,()->{guard.check();power.check();});}
                     finally{if(!power.release()){unsafeEngine=true;throw new IOException("Spool wake lock release failed");}}
