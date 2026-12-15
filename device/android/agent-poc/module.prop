@@ -1,0 +1,6 @@
+id=sogoupromise_agent_poc
+name=SogouPromise Agent (E2 experimental)
+version=0.16-poc
+versionCode=16
+author=SogouPromise
+description=Native background infrastructure test only. No OEM system replacement or recording access.
