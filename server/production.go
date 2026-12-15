@@ -122,6 +122,10 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.api.session(w, r)
 	case "/v3/sync/record":
 		p.api.registerRecord(w, r)
+	case "/v3/android/record":
+		p.api.androidRegister(w,r)
+	case "/v3/android/transcript":
+		p.api.androidTranscript(w,r)
 	case "/v1/admin/records", "/v1/admin/record", "/v1/admin/records/action",
 		"/v1/admin/records/audio", "/v1/admin/records/commands", "/v1/admin/records/categories", "/v1/admin/devices/library-status",
 		"/v3/device/library", "/v3/device/library/record", "/v3/device/library/audio",
