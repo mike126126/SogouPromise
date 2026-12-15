@@ -2,7 +2,7 @@ name: Android ingest server compatibility
 on:
   push:
     branches: ['develop/android-asr-poc']
-    paths: ['server/**', 'frontend/app/**', '.github/workflows/android-ingest-server.yml']
+    paths: ['server/**', 'frontend/app/**', 'device/android/agent-poc/**', '.github/workflows/android-ingest-server.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,3 +48,24 @@ jobs:
           name: SogouPromise-Android-Ingest-Server-Preview
           path: android-ingest-server-preview/
           retention-days: 7
+  transport:
+    if: github.ref == 'refs/heads/develop/android-asr-poc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Test Android TLS resumable transport and pairing regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          W=$(mktemp -d)
+          trap 'rm -rf "$W"' EXIT
+          cp device/android/agent-poc/*.go device/android/agent-poc/go.mod device/android/agent-poc/go.sum "$W/"
+          for f in pair.go compact.go server_config.go public_roots.go public_roots.pem; do cp "device/agent/$f" "$W/"; done
+          cd "$W"
+          go test -race -count=1 -v ./...
+          go vet ./...
