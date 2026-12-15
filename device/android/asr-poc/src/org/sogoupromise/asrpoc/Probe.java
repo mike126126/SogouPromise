@@ -59,7 +59,7 @@ public final class Probe implements IXposedHookLoadPackage {
                 }
                 RecordingGuard guard=guardFor(app);
                 if(selected==null){
-                    try{CloudSpool.baseline(app,guard::check);}catch(Exception deferred){diagnostic("Spool baseline deferred");}
+                    try{CloudSpool.baselineAuto(app,guard::check);}catch(Exception deferred){diagnostic("Automatic sync baseline deferred");}
                     JSONObject state=AgentProbe.request(new JSONObject().put("op","status"));
                     // Reconcile durable pending manual and automatic jobs, even after OEM restart.
                     for(HistoryImport.Entry e:HistoryImport.catalog(app)){
@@ -116,14 +116,17 @@ public final class Probe implements IXposedHookLoadPackage {
                         AutoDispatch.result(e,phase);
                     }else {retry=true;if(powerDeferred||unsafeEngine)break;}
                 }
-                if(selected==null&&!unsafeEngine&&!powerDeferred&&PowerPolicy.allowed()&&new File(AutoDispatch.privateDir(app),"spool-v19-enabled").isFile()&&!new File(AutoDispatch.privateDir(app),"spool-v19-report.json").isFile()){
-                    PowerPolicy.Lease power=new PowerPolicy.Lease(app);
-                    try{CloudSpool.reconcile(app,queue,()->{guard.check();power.check();});}
-                    finally{if(!power.release()){unsafeEngine=true;throw new IOException("Spool wake lock release failed");}}
-                }
-                if(selected==null&&!unsafeEngine&&!powerDeferred&&PowerPolicy.allowed()&&new File(AutoDispatch.privateDir(app),"sync-v192-enabled").isFile()){
-                    try{if(CloudUpload.attempt(app,guard::check))retry=true;}
-                    catch(Exception deferred){diagnostic("Cloud upload deferred: "+deferred.getClass().getSimpleName());retry=true;}
+                if(selected==null&&!unsafeEngine&&!powerDeferred&&PowerPolicy.allowed()){
+                    boolean cloudPending=false;
+                    if(CloudSpool.enabled()){
+                        PowerPolicy.Lease power=new PowerPolicy.Lease(app);
+                        try{cloudPending=CloudSpool.reconcileAuto(app,queue,()->{guard.check();power.check();});}
+                        catch(Exception deferred){diagnostic("Automatic spool deferred: "+deferred.getClass().getSimpleName());cloudPending=true;}
+                        finally{if(!power.release()){unsafeEngine=true;throw new IOException("Spool wake lock release failed");}}
+                        try{if(CloudUpload.attemptAuto(app,guard::check))cloudPending=true;}
+                        catch(Exception deferred){diagnostic("Automatic upload deferred: "+deferred.getClass().getSimpleName());cloudPending=true;}
+                    }
+                    AutoDispatch.cloudRetry(cloudPending&&!unsafeEngine);
                 }
                 if(retry&&!unsafeEngine)AutoDispatch.retry();
             }catch(Throwable e){
@@ -139,7 +142,7 @@ public final class Probe implements IXposedHookLoadPackage {
     }
 
     public Probe() {
-        diagnostic("v0.19.2 entry constructed");
+        diagnostic("v0.19.3 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -176,11 +179,11 @@ public final class Probe implements IXposedHookLoadPackage {
                         BlockDiagnostics.attach(a.getApplicationContext());
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v192.txt");
+                        File marker = new File(dir, "ready-v193.txt");
                         if(READY_WRITTEN.compareAndSet(false,true)){
                             Thread t=new Thread(()->{
                                 try(FileOutputStream stream=new FileOutputStream(marker)){
-                                    stream.write(("v0.19.2 pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));
+                                    stream.write(("v0.19.3 pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));
                                     diagnostic("launcher resumed; ready marker written");
                                 }catch(IOException e){READY_WRITTEN.set(false);diagnostic("Ready marker failed");}
                             },"SogouReadyMarker");t.setPriority(Thread.MIN_PRIORITY);t.start();

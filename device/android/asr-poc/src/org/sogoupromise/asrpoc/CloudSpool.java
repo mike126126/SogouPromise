@@ -9,7 +9,7 @@ import java.io.*;
 import java.security.MessageDigest;
 import java.util.*;
 
-/** One new recording only, no network upload in this experimental build. */
+/** Private staging for confirmed local transcripts. Original OEM assets are read-only. */
 final class CloudSpool {
     private static final long MAX=64L*1024*1024;
     private static String hex(byte[] b){
@@ -67,6 +67,68 @@ final class CloudSpool {
             return;
         }
     }
+    // Deliberately establish a fresh, stable baseline BEFORE explicit enable.
+    // The already-synced v0.19.2 recording and pre-existing history are excluded.
+    static void baselineAuto(Context c,AutoDispatch.Guard guard)throws Exception{
+        File dir=AutoDispatch.privateDir(c);
+        if(!new File(dir,"sync-v193-prepare").isFile())return;
+        File f=new File(dir,"sync-v193-baseline.json");
+        if(f.isFile()||new File(f.getPath()+".bak").isFile())return;
+        guard.check();Set<String> ids=HistoryImport.allSessionIds(c);
+        Thread.sleep(1500);guard.check();
+        if(!ids.equals(HistoryImport.allSessionIds(c)))throw new IOException("Automatic sync baseline changing");
+        write(f,new JSONObject().put("schema",1).put("ids",new JSONArray(ids)));
+    }
+    static List<HistoryImport.Entry> autoEntries(Context c)throws Exception{
+        JSONObject b=HistoryImport.readJson(new File(AutoDispatch.privateDir(c),"sync-v193-baseline.json"));
+        if(b==null||b.getInt("schema")!=1)return Collections.emptyList();
+        Set<String> excluded=new HashSet<>();JSONArray ids=b.getJSONArray("ids");
+        for(int i=0;i<ids.length();i++)excluded.add(ids.getString(i));
+        List<HistoryImport.Entry> entries=new ArrayList<>();
+        for(HistoryImport.Entry e:HistoryImport.catalogAuto(c)){
+            if(!excluded.contains(e.id)&&e.size>44&&e.size<=MAX&&e.id.matches("[0-9]{1,20}"))entries.add(e);
+        }
+        return entries;
+    }
+    static String recordId(HistoryImport.Entry e)throws Exception{
+        return sha(("android-record-v1\n"+e.id+"\n"+HistoryImport.identity(e)).getBytes("UTF-8"));
+    }
+    static JSONObject autoStatus(HistoryImport.Entry e)throws Exception{
+        return AgentProbe.request(new JSONObject().put("op","sync_auto_record").put("id",recordId(e))).getJSONObject("sync");
+    }
+    static boolean enabled()throws Exception{
+        return "enabled".equals(AgentProbe.request(new JSONObject().put("op","sync_auto_status")).getJSONObject("sync").optString("phase"));
+    }
+    // Stage at most one new record per reconciliation; previously queued
+    // records never need to be hashed or copied again. Network and staging
+    // remain serial and the existing OEM guard is used throughout.
+    static boolean reconcileAuto(Context c,File queue,AutoDispatch.Guard guard)throws Exception{
+        if(!enabled())return false;
+        JSONObject state=AgentProbe.request(new JSONObject().put("op","status"));
+        for(HistoryImport.Entry e:autoEntries(c)){
+            guard.check();
+            JSONObject task=AutoDispatch.find(state,e);
+            if(task==null||!"local_done".equals(task.optString("state"))||!"local".equals(task.optString("engine")))continue;
+            if(!"not_staged".equals(autoStatus(e).optString("phase")))continue;
+            File job=HistoryImport.associated(queue,e);if(job==null)continue;
+            JSONObject m=HistoryImport.readJson(new File(job,"history-source.json")),result=HistoryImport.readJson(new File(job,"result.json"));
+            if(m==null||result==null||!"all_segments_confirmed".equals(result.optString("status"))
+                ||!m.optString("normalized_sha256").matches("[a-f0-9]{64}")||!m.optString("normalized_sha256").equals(result.optString("input_sha256"))
+                ||!job.getName().endsWith("-"+m.optString("normalized_sha256")))continue;
+            File source=new File(e.path);
+            if(!source.getName().toLowerCase(Locale.ROOT).endsWith(".wav"))continue;
+            byte[] text=result.getString("transcript").getBytes("UTF-8");
+            if(text.length>4*1024*1024)continue;
+            String hash=sha(source,guard);
+            if(!hash.equals(m.optString("source_sha256"))||source.length()!=e.size||source.lastModified()!=e.mtime)throw new IOException("Source differs from ASR input");
+            JSONObject offer=new JSONObject().put("id",e.id).put("fingerprint",HistoryImport.identity(e)).put("engine","local")
+                .put("size",e.size).put("sha256",hash).put("text_size",text.length).put("text_sha256",sha(text));
+            String record=sendTo(c,e,source,offer,text,guard,"org.sogoupromise.agent.spool.v193");
+            if(!recordId(e).equals(record))throw new IOException("Unexpected automatic record identity");
+            return true;
+        }
+        return false;
+    }
     private static JSONObject reply(InputStream in)throws Exception{
         ByteArrayOutputStream b=new ByteArrayOutputStream();int x;
         while((x=in.read())!=-1&&x!='\n'){if(b.size()>=4096)throw new IOException("Spool reply too large");b.write(x);}
@@ -76,14 +138,17 @@ final class CloudSpool {
         return o;
     }
     private static String send(Context c,HistoryImport.Entry e,File source,JSONObject offer,byte[] text,AutoDispatch.Guard guard)throws Exception{
+        return sendTo(c,e,source,offer,text,guard,"org.sogoupromise.agent.spool.v19");
+    }
+    private static String sendTo(Context c,HistoryImport.Entry e,File source,JSONObject offer,byte[] text,AutoDispatch.Guard guard,String socket)throws Exception{
         try(LocalSocket s=new LocalSocket()){
-            s.connect(new LocalSocketAddress("org.sogoupromise.agent.spool.v19",LocalSocketAddress.Namespace.ABSTRACT));
+            s.connect(new LocalSocketAddress(socket,LocalSocketAddress.Namespace.ABSTRACT));
             s.setSoTimeout(10000);
             if(s.getPeerCredentials().getUid()!=65534)throw new IOException("Unexpected spool peer");
             OutputStream out=s.getOutputStream();InputStream in=s.getInputStream();
             out.write((offer.toString()+"\n").getBytes("UTF-8"));out.flush();
             JSONObject start=reply(in);String record=start.getString("record_id");
-            if("staged".equals(start.optString("phase")))return record;
+            if("staged".equals(start.optString("phase"))||("org.sogoupromise.agent.spool.v193".equals(socket)&&"done".equals(start.optString("phase"))))return record;
             if(!"send".equals(start.optString("phase")))throw new IOException("Unexpected spool phase");
             try(InputStream audio=new FileInputStream(source)){
                 byte[] buffer=new byte[65536];long left=e.size;

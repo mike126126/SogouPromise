@@ -62,6 +62,10 @@ final class AutoDispatch {
     static void idle(){
         MAIN.post(()->{if(requested){MAIN.removeCallbacks(TRIGGER);MAIN.postDelayed(TRIGGER,2000);}});
     }
+    private static final Runnable CLOUD_RETRY=()->schedule(0);
+    static void cloudRetry(boolean pending){
+        MAIN.post(()->{MAIN.removeCallbacks(CLOUD_RETRY);if(pending)MAIN.postDelayed(CLOUD_RETRY,30000);});
+    }
     static void retry(){
         // Only bounded retries for transient state/IPC failure; later save/resume
         // or power recovery also triggers reconciliation.
