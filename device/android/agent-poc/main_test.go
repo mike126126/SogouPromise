@@ -22,3 +22,23 @@ func TestProtocol(t *testing.T){
  }
  var r request;if e:=readFrame(strings.NewReader("{\"op\":\"status\"}\n"),&r);e!=nil||r.Op!="status"{t.Fatal(e,r)}
 }
+
+func TestRecordingRoutingAndRecovery(t *testing.T){
+ dir:=t.TempDir();s,e:=load(dir);if e!=nil{t.Fatal(e)}
+ fp:=strings.Repeat("a",64)
+ offer:=request{Op:"record_offer",ID:"1797229322",Fingerprint:fp}
+ if handle(&s,dir,offer,2000).OK||handle(&s,dir,offer,0).OK{t.Fatal("unauthorized offer")}
+ if !handle(&s,dir,offer,1000).OK||!handle(&s,dir,offer,1000).OK||len(s.Recordings)!=1{t.Fatal("offer dedup")}
+ if s.Recordings[0].Engine!="local"||s.Recordings[0].State!="pending_local"{t.Fatal(s)}
+ conflict:=offer;conflict.Fingerprint=strings.Repeat("b",64)
+ if handle(&s,dir,conflict,1000).OK{t.Fatal("identity conflict accepted")}
+ if !handle(&s,dir,request{Op:"test_config",Engine:"cloud",Revision:1},0).OK{t.Fatal("config")}
+ second:=request{Op:"record_offer",ID:"1797229323",Fingerprint:fp}
+ if !handle(&s,dir,second,1000).OK||s.Recordings[1].State!="waiting_cloud"{t.Fatal("cloud routing")}
+ done:=request{Op:"record_result",ID:offer.ID,Fingerprint:fp,Result:"local_done"}
+ if !handle(&s,dir,done,1000).OK||!handle(&s,dir,done,1000).OK{t.Fatal("result dedup")}
+ done.ID=second.ID
+ if handle(&s,dir,done,1000).OK{t.Fatal("cloud task incorrectly completed as local")}
+ recovered,e:=load(dir)
+ if e!=nil||len(recovered.Recordings)!=2||recovered.Recordings[0].State!="local_done"||recovered.Recordings[1].State!="waiting_cloud"{t.Fatal(recovered,e)}
+}
