@@ -18,6 +18,21 @@ func(a *api)deviceStatus(w http.ResponseWriter,r *http.Request){
  if !a.s.deviceOK(r,v.Device){http.Error(w,"device revoked or unauthorized",401);return}
  writeJSON(w,map[string]any{"device_id":v.Device,"bound":true})
 }
+// The already bound device can declare its own supported hardware model.
+type deviceIdentityRequest struct{Device string `json:"device_id"`; Model string `json:"model"`}
+func(a *api)deviceIdentity(w http.ResponseWriter,r *http.Request){
+ if r.Method!="POST"{http.Error(w,"method not allowed",405);return}
+ var v deviceIdentityRequest
+ if readJSON(w,r,&v)!=nil||!validHex(v.Device,16)||(v.Model!="E1"&&v.Model!="E2"&&v.Model!="S1"){http.Error(w,"invalid device identity",400);return}
+ a.s.mu.Lock();defer a.s.mu.Unlock()
+ if !a.s.deviceOK(r,v.Device){http.Error(w,"device revoked or unauthorized",401);return}
+ // Pin the first explicit model; an accidental later report cannot silently change it.
+ if _,e:=a.s.db.Exec("INSERT OR IGNORE INTO device_models(device_id,model) VALUES(?,?)",v.Device,v.Model);e!=nil{http.Error(w,"identity unavailable",503);return}
+ var model string
+ if e:=a.s.db.QueryRow("SELECT model FROM device_models WHERE device_id=?",v.Device).Scan(&model);e!=nil{http.Error(w,"identity unavailable",503);return}
+ if model!=v.Model{http.Error(w,"device model conflict",409);return}
+ writeJSON(w,map[string]string{"device_id":v.Device,"model":model})
+}
 func(a *api)deviceUnbind(w http.ResponseWriter,r *http.Request){
  if r.Method!="POST"{http.Error(w,"method not allowed",405);return}
  var v deviceSelfRequest
