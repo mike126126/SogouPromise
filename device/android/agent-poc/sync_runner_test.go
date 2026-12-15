@@ -50,8 +50,8 @@ func TestAuthorizedSyncPermitAndRecovery(t *testing.T){
    if json.NewDecoder(r.Body).Decode(&v)!=nil||v.Record!=m.Record||v.Engine!="local"||v.Name!="测试"{http.Error(w,"bad registration",400);return}
    send(map[string]string{"record_id":m.Record,"engine":"local"})
   case "/v1/uploads/status":send(syncReply{syncAudio:id,Offset:offset.Load()})
-  case "/v1/uploads/chunk":offset.Store(offer.Size);send(syncReply{syncAudio:id,Offset:offset})
-  case "/v1/uploads/commit":verified.Store(true);send(syncReply{syncAudio:id,Offset:offset,Verified:true,Receipt:strings.Repeat("d",64)})
+  case "/v1/uploads/chunk":offset.Store(offer.Size);send(syncReply{syncAudio:id,Offset:offset.Load()})
+  case "/v1/uploads/commit":verified.Store(true);send(syncReply{syncAudio:id,Offset:offset.Load(),Verified:true,Receipt:strings.Repeat("d",64)})
   case "/v3/android/transcript":
    var v syncTranscript
    if !verified.Load()||json.NewDecoder(r.Body).Decode(&v)!=nil||v.Text!=string(txt){http.Error(w,"bad transcript",400);return}
