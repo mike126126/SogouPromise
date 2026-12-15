@@ -142,7 +142,7 @@ public final class Probe implements IXposedHookLoadPackage {
     }
 
     public Probe() {
-        diagnostic("v0.19.3 entry constructed");
+        diagnostic("v0.19.4 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -179,11 +179,11 @@ public final class Probe implements IXposedHookLoadPackage {
                         BlockDiagnostics.attach(a.getApplicationContext());
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v193.txt");
+                        File marker = new File(dir, "ready-v194.txt");
                         if(READY_WRITTEN.compareAndSet(false,true)){
                             Thread t=new Thread(()->{
                                 try(FileOutputStream stream=new FileOutputStream(marker)){
-                                    stream.write(("v0.19.3 pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));
+                                    stream.write(("v0.19.4 pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));
                                     diagnostic("launcher resumed; ready marker written");
                                 }catch(IOException e){READY_WRITTEN.set(false);diagnostic("Ready marker failed");}
                             },"SogouReadyMarker");t.setPriority(Thread.MIN_PRIORITY);t.start();
@@ -224,6 +224,8 @@ public final class Probe implements IXposedHookLoadPackage {
             });
             diagnostic("hook installed: " + resume.getDeclaringClass().getName() + ".onResume");
             if("com.sogou.iot.dolphin.launcher".equals(p.packageName)){
+                try{OfflineLiveUi.install(p.classLoader);}
+                catch(Throwable e){diagnostic("Offline live UI hook unavailable: "+e.getClass().getSimpleName());}
                 try{NativeDetailUi.install(p.classLoader,(activity,entry)->startSelected(p.classLoader,activity,entry));
                     diagnostic("v0.15.1 native detail hook installed");
                 }catch(Throwable e){diagnostic("History UI hook unavailable: "+e);}

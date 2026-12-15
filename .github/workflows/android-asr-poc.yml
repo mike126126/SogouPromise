@@ -57,7 +57,7 @@ jobs:
           cat > stub/de/robv/android/xposed/XC_MethodHook.java <<'EOF'
           package de.robv.android.xposed;
           public abstract class XC_MethodHook {
-              public static class MethodHookParam { public Object thisObject; public Object[] args; }
+              public static class MethodHookParam { public Object thisObject; public Object[] args; public Object getResult(){throw new UnsupportedOperationException();} public void setResult(Object value){throw new UnsupportedOperationException();} }
               public class Unhook {}
               protected void beforeHookedMethod(MethodHookParam p) throws Throwable {}
               protected void afterHookedMethod(MethodHookParam p) throws Throwable {}
@@ -78,7 +78,7 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="27" android:versionName="0.19.3-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="28" android:versionName="0.19.4-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
@@ -163,8 +163,17 @@ jobs:
           cp "$SRC/install-auto-sync-test.sh" "$OUT/"
           bash -n "$OUT/install-auto-sync-test.sh"
           (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt SogouPromise-Agent-Magisk.zip install-auto-sync-test.sh > SHA256SUMS)
+      - name: Package APK-only offline live UI preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p offline-live-output
+          cp asr-output/SogouPromise-ASR-Probe.apk asr-output/SIGNER.txt offline-live-output/
+          cp device/android/agent-poc/install-offline-live-test.sh offline-live-output/
+          bash -n offline-live-output/install-offline-live-test.sh
+          (cd offline-live-output && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt install-offline-live-test.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-Agent-v0.19.3-Auto-Sync-Preview
-          path: asr-output/
+          name: SogouPromise-E2-v0.19.4-Offline-Live-Preview
+          path: offline-live-output/
           retention-days: 7
