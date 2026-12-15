@@ -87,6 +87,7 @@ type cloudManager struct{
  client *http.Client
  encodeQR func(string,qrcode.RecoveryLevel,int)([]byte,error)
  storageFailed bool
+ syncCancel context.CancelFunc
 }
 func cloudValid(s cloudDisk)bool{
  if s.Schema!=1||!validHex(s.Device,16){return false}
@@ -166,6 +167,7 @@ func(m *cloudManager)command(r request,uid uint32)(pairView,error){
   if m.disk.Pending!=nil||m.disk.Token!=""{ctx,epoch:=m.begin(35*time.Second);m.phase="checking";m.online=false;go m.verify(ctx,epoch,m.disk,false)}
  case "pair_unbind":
   if !r.Confirm||m.disk.Token==""||m.disk.Pending!=nil{return pairView{},errors.New("confirm unbind")}
+  if m.syncCancel!=nil{m.syncCancel()}
   ctx,epoch:=m.begin(20*time.Second);m.phase="unbinding";m.online=false;go m.verify(ctx,epoch,m.disk,true)
  default:return pairView{},errors.New("unsupported pairing operation")
  }
