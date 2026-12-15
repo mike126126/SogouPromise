@@ -124,11 +124,12 @@ final class AutoDispatch {
     static JSONObject offer(HistoryImport.Entry e)throws Exception{
         JSONObject r=AgentProbe.request(new JSONObject().put("op","record_offer").put("id",e.id)
             .put("fingerprint",HistoryImport.identity(e)));
-        JSONObject x=find(r,e);if(x==null)throw new IOException("No durable offer receipt");return x;
+        JSONObject x=find(r,e);if(x==null)throw new IOException("No durable offer receipt");NativeListStatus.changed();return x;
     }
     static void result(HistoryImport.Entry e,String result)throws Exception{
         JSONObject r=AgentProbe.request(new JSONObject().put("op","record_result").put("id",e.id)
             .put("fingerprint",HistoryImport.identity(e)).put("result",result));
         JSONObject x=find(r,e);if(x==null||!result.equals(x.optString("state")))throw new IOException("No durable result receipt");
+        NativeListStatus.changed();
     }
 }
