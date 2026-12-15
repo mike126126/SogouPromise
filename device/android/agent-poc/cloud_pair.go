@@ -204,6 +204,16 @@ func(m *cloudManager)pair(ctx context.Context,epoch uint64,s cloudDisk){
  }
  msg="二维码已过期"
 }
+// E2-specific build identity. Do not alter the E1P2 descriptor or enrollment
+// payload, since existing servers reject unknown fields. Old servers remain
+// usable for pairing; identity is an additive authenticated endpoint.
+func(m *cloudManager)reportModel(ctx context.Context,origin,device,token string)string{
+ var reply map[string]string
+ code,e:=m.post(ctx,origin,"/v2/device/identity",token,map[string]string{"device_id":device,"model":"E2"},&reply)
+ if code==404{return "服务器尚未支持型号识别"}
+ if e!=nil||code!=200||reply["model"]!="E2"||reply["device_id"]!=device{return "设备型号尚未确认"}
+ return "设备型号 E2 已确认"
+}
 func(m *cloudManager)recover(ctx context.Context,epoch uint64,s cloudDisk)string{
  p:=s.Pending;if p==nil{return "没有待恢复绑定"}
  req:=map[string]string{"device_id":s.Device}
@@ -217,9 +227,11 @@ func(m *cloudManager)recover(ctx context.Context,epoch uint64,s cloudDisk)string
   code,e=m.post(ctx,s.Origin,"/v2/device/status",p.Token,req,&reply)
  }
  if e!=nil{return "网络不可用，待确认绑定已保留"}
+ modelMessage:=""
+ if code==200&&reply.Bound&&reply.Device==s.Device{modelMessage=m.reportModel(ctx,s.Origin,s.Device,p.Token)}
  m.mu.Lock();defer m.mu.Unlock();if m.epoch!=epoch{return "绑定状态已变化"}
  next:=m.disk
- if code==200&&reply.Bound&&reply.Device==s.Device{next.Token=p.Token;next.Pending=nil;if e=m.save(next);e!=nil{return "绑定已提交，等待本机保存"};m.online=true;return "绑定成功"}
+ if code==200&&reply.Bound&&reply.Device==s.Device{next.Token=p.Token;next.Pending=nil;if e=m.save(next);e!=nil{return "绑定已提交，等待本机保存"};m.online=true;return "绑定成功 · "+modelMessage}
  if code==401&&time.Now().Unix()>=p.Payload.Expires{next.Pending=nil;if e=m.save(next);e==nil{return "绑定授权已过期，请重新扫码"}}
  return "服务器尚未确认绑定，请刷新状态"
 }
@@ -229,12 +241,14 @@ func(m *cloudManager)verify(ctx context.Context,epoch uint64,s cloudDisk,unbind 
  path:="/v2/device/status";if unbind{path="/v2/device/unbind"}
  var reply deviceReply;code,e:=m.post(ctx,s.Origin,path,s.Token,map[string]string{"device_id":s.Device},&reply)
  if e!=nil{return}
+ modelMessage:=""
+ if !unbind&&code==200&&reply.Bound&&reply.Device==s.Device{modelMessage=m.reportModel(ctx,s.Origin,s.Device,s.Token)}
  m.mu.Lock();defer m.mu.Unlock();if m.epoch!=epoch{return}
  if code==401||(unbind&&code==200&&reply.Revoked){
   next:=m.disk;next.Token="";next.Pending=nil
   if e=m.save(next);e!=nil{msg="解绑状态保存失败";return};m.online=true;msg="已解绑，录音保留";return
  }
- if !unbind&&code==200&&reply.Bound&&reply.Device==s.Device{m.online=true;msg="服务器连接正常"}
+ if !unbind&&code==200&&reply.Bound&&reply.Device==s.Device{m.online=true;msg="服务器连接正常 · "+modelMessage}
 }
 func(m *cloudManager)restore(){
  m.mu.Lock();defer m.mu.Unlock()
