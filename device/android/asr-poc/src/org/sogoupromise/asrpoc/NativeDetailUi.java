@@ -136,9 +136,12 @@ final class NativeDetailUi {
                 Key now=current();
                 if(now==null){
                     key=null;state=null;preparing=false;removeTranscript();
-                    button.setText(originalLabel);tips.setText("本地中文转写 · 等待有效录音");return;
+                    setTextIfChanged(button,originalLabel);setTextIfChanged(tips,"本地中文转写 · 等待有效录音");return;
                 }
                 if(!now.same(key)){key=now;state=null;preparing=false;removeTranscript();}
+                // A confirmed local result is immutable in this pairing-only build.
+                // Do not reparse a long transcript and scan every historical job every 2s.
+                if(state!=null&&"done".equals(state.phase)&&now.matches(state.entry)){render();return;}
                 if(reading)return;
                 reading=true;final Key snapshot=now;
                 Thread worker=new Thread(()->{
@@ -218,14 +221,16 @@ final class NativeDetailUi {
             }catch(Throwable e){toast("无法安全提交，请重新打开详情");}
         }
         void toast(String t){Toast.makeText(a,t,Toast.LENGTH_SHORT).show();}
+        void setTextIfChanged(TextView view,String text){if(!text.contentEquals(view.getText()))view.setText(text);}
+        void setProgressIfChanged(int value){if(progress.getProgress()!=value)progress.setProgress(value);}
         void render(){
             if(closed||!owned||!canOwn())return;
-            if(state==null){button.setText(originalLabel);tips.setText("正在读取录音");return;}
+            if(state==null){setTextIfChanged(button,originalLabel);setTextIfChanged(tips,"正在读取录音");return;}
             String phase=state.phase;
-            if(preparing){button.setText("准备中");tips.setText("正在提交转写任务");progress.setProgress(0);return;}
-            tips.setText(state.info+("pending".equals(phase)?" "+state.percent+"%":""));
-            progress.setProgress(state.percent);
-            button.setText("done".equals(phase)?"查看文字":"pending".equals(phase)?"转写中":"cloud_wait".equals(phase)?"等待云端":"failed".equals(phase)?"未完成":originalLabel);
+            if(preparing){setTextIfChanged(button,"准备中");setTextIfChanged(tips,"正在提交转写任务");setProgressIfChanged(0);return;}
+            setTextIfChanged(tips,state.info+("pending".equals(phase)?" "+state.percent+"%":""));
+            setProgressIfChanged(state.percent);
+            setTextIfChanged(button,"done".equals(phase)?"查看文字":"pending".equals(phase)?"转写中":"cloud_wait".equals(phase)?"等待云端":"failed".equals(phase)?"未完成":originalLabel);
             if("done".equals(phase))showTranscript();else removeTranscript();
         }
         void showTranscript(){
