@@ -22,6 +22,7 @@ import (
 const version = "0.16-poc"
 const socket = "@org.sogoupromise.agent.v16"
 const stateDir = "/data/local/sogoupromise-agent-v16"
+const workerBinary = "/data/local/sogoupromise-agent-v16-bin"
 const workerUID = 65534
 const maxFrame = 4096
 
@@ -159,20 +160,31 @@ func supervise(module string)error{
  if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{return errors.New("supervisor already running")}
  sig:=make(chan os.Signal,1);signal.Notify(sig,syscall.SIGTERM,syscall.SIGINT);defer signal.Stop(sig)
  delay:=time.Second;failures:=0
- exe:=filepath.Join(module,"bin/sogoupromise-agent")
+ // The unprivileged child cannot traverse /data/adb. Install a root-owned
+ // executable under a checked, non-writable parent, then exec after dropping UID.
+ parent,e:=os.Lstat("/data/local");if e!=nil||!parent.IsDir()||parent.Mode().Perm()&0022!=0{return errors.New("unsafe /data/local")}
+ pstat,ok:=parent.Sys().(*syscall.Stat_t);if !ok||pstat.Uid!=0{return errors.New("unexpected /data/local owner")}
+ src,e:=os.Open(filepath.Join(module,"bin/sogoupromise-agent"));if e!=nil{return e};defer src.Close()
+ tmp,e:=os.CreateTemp("/data/local",".sogoupromise-agent-bin-");if e!=nil{return e}
+ defer os.Remove(tmp.Name());defer tmp.Close()
+ if _,e=io.Copy(tmp,src);e!=nil{return e};if e=tmp.Chmod(0755);e!=nil{return e}
+ if e=tmp.Sync();e!=nil{return e};if e=tmp.Close();e!=nil{return e}
+ if e=os.Rename(tmp.Name(),workerBinary);e!=nil{return e}
+ exe:=workerBinary
  for {
   for _,name:=range []string{"disable","remove"}{if _,e=os.Stat(filepath.Join(module,name));e==nil{return nil}else if !os.IsNotExist(e){return e}}
   start:=time.Now()
   cmd:=exec.Command(exe,"serve")
   cmd.SysProcAttr=&syscall.SysProcAttr{Credential:&syscall.Credential{Uid:workerUID,Gid:workerUID},Pdeathsig:syscall.SIGTERM}
-  // Lower CPU scheduling priority without adjusting OEM oom scores.
+  // Inherit lower CPU scheduling priority from Magisk service.sh.
+  cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
   if e=cmd.Start();e!=nil{return e}
   done:=make(chan error,1);go func(){done<-cmd.Wait()}()
   select{
   case <-sig:
    _=cmd.Process.Signal(syscall.SIGTERM)
    select{case <-done:case <-time.After(3*time.Second):_=cmd.Process.Kill();<-done};return nil
-  case <-done:
+  case err:=<-done:log.Printf("worker exited: %v",err)
   }
   if time.Since(start)>=60*time.Second{delay=time.Second;failures=0}else{failures++}
   if failures>=8{return errors.New("crash-loop limit reached; inspect and reboot")}
