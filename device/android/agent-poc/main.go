@@ -20,7 +20,7 @@ import (
  "time"
 )
 
-const version = "0.17-poc"
+const version = "0.18-poc"
 const socket = "@org.sogoupromise.agent.v16"
 const stateDir = "/data/local/sogoupromise-agent-v16"
 const workerBinary = "/data/local/sogoupromise-agent-v16-bin"
@@ -54,6 +54,8 @@ type request struct {
  Revision uint64 `json:"revision,omitempty"`
  Fingerprint string `json:"fingerprint,omitempty"`
  Result string `json:"result,omitempty"`
+ Origin string `json:"origin,omitempty"`
+ Confirm bool `json:"confirm,omitempty"`
 }
 type response struct {
  OK bool `json:"ok"`
@@ -64,6 +66,7 @@ type response struct {
  Config *config `json:"config,omitempty"`
  Tasks []task `json:"tasks,omitempty"`
  Recordings []recordingTask `json:"recordings,omitempty"`
+ Pair *pairView `json:"pair,omitempty"`
 }
 func validID(s string) bool {
  if len(s)<1||len(s)>64{return false}
@@ -183,6 +186,7 @@ func handle(s *state,dir string,r request,uid uint32)response{
 func serve()error{
  if os.Getuid()!=workerUID||os.Getgid()!=workerUID{return errors.New("worker must be unprivileged")}
  s,e:=load(stateDir);if e!=nil{return e}
+ cloud,ce:=newCloud(stateDir,cloudHTTP(publicRootPool()));if ce!=nil{log.Print("Cloud binding unavailable; local tasks remain active")}else{cloud.restore()}
  // Abstract Unix socket, no TCP listener. Verify client UID using SO_PEERCRED.
  l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:socket,Net:"unix"});if e!=nil{return e};defer l.Close()
  sig:=make(chan os.Signal,1);signal.Notify(sig,syscall.SIGTERM,syscall.SIGINT);defer signal.Stop(sig)
@@ -193,7 +197,13 @@ func serve()error{
   c.SetDeadline(time.Now().Add(2*time.Second))
   uid,e:=peer(c);if e==nil&&(uid==0||uid==1000){
    var r request
-   if e=readFrame(c,&r);e==nil{_ = json.NewEncoder(c).Encode(handle(&s,stateDir,r,uid))}
+   if e=readFrame(c,&r);e==nil{
+    if strings.HasPrefix(r.Op,"pair_"){
+     reply:=response{Version:version,UID:os.Getuid(),PID:os.Getpid()}
+     if cloud==nil{reply.Error="cloud binding unavailable"}else{v,err:=cloud.command(r,uid);if err!=nil{reply.Error=err.Error()}else{reply.OK=true;reply.Pair=&v}}
+     _=json.NewEncoder(c).Encode(reply)
+    }else{_ = json.NewEncoder(c).Encode(handle(&s,stateDir,r,uid))}
+   }
   }
   c.Close()
  }
@@ -227,7 +237,7 @@ func supervise(module string)error{
   for _,name:=range []string{"disable","remove"}{if _,e=os.Stat(filepath.Join(module,name));e==nil{return nil}else if !os.IsNotExist(e){return e}}
   start:=time.Now()
   cmd:=exec.Command(exe,"serve")
-  cmd.SysProcAttr=&syscall.SysProcAttr{Credential:&syscall.Credential{Uid:workerUID,Gid:workerUID},Pdeathsig:syscall.SIGTERM}
+  cmd.SysProcAttr=&syscall.SysProcAttr{Credential:&syscall.Credential{Uid:workerUID,Gid:workerUID,Groups:[]uint32{3003}},Pdeathsig:syscall.SIGTERM}
   // Inherit lower CPU scheduling priority from Magisk service.sh.
   cmd.Stdout=os.Stdout;cmd.Stderr=os.Stderr
   if e=cmd.Start();e!=nil{return e}
@@ -260,7 +270,7 @@ func main(){
  switch os.Args[1]{
  case "serve":e=serve()
  case "supervise":if len(os.Args)!=3{log.Fatal("module path required")};e=supervise(os.Args[2])
- case "status":e=client(request{Op:"status"})
+ case "status","pair_status":e=client(request{Op:os.Args[1]})
  case "test_enqueue","test_remove":
   if len(os.Args)!=3{log.Fatal("test ID required")};e=client(request{Op:os.Args[1],ID:os.Args[2]})
  case "test_config":
