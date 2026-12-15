@@ -42,9 +42,12 @@ final class LiveCaption {
     private static Field taskSession,changeSession,language,engine,inputTotal;
     private static int recordState=2;
     private static boolean warned;
+    private static boolean pausedEligible;
+    private static final LiveCaptionStatusView STATUS=new LiveCaptionStatusView();
     private static final Runnable POLL=new Runnable(){public void run(){
         if(!installed||recordState!=1)return;
         updateSession();
+        updateStatus();
         MAIN.postDelayed(this,250);
     }};
 
@@ -53,9 +56,12 @@ final class LiveCaption {
         if(!installed)return;
         try{
             if(Looper.myLooper()!=Looper.getMainLooper()){MAIN.post(()->recordState(value));return;}
+            if(value==3&&session!=null)pausedEligible=true;
+            else if(value!=3)pausedEligible=false;
             recordState=value;MAIN.removeCallbacks(POLL);
             if(value==1){updateSession();MAIN.postDelayed(POLL,250);}
             else endSession();
+            updateStatus();
         }catch(Throwable e){Log.w(TAG,"STATE_ERROR "+e.getClass().getSimpleName());}
     }
     private static Field field(Class<?> c,String n)throws Exception{
@@ -98,6 +104,7 @@ final class LiveCaption {
                 if(!installed||Looper.myLooper()!=Looper.getMainLooper())return;
                 fragment=new WeakReference<>(p.thisObject);
                 Session s=session;if(s!=null&&s.shown&&!s.oem&&!s.failed)showList(p.thisObject);
+                updateStatus();
             }
         });
         XposedBridge.hookMethod(refresh,new XC_MethodHook(){
@@ -146,7 +153,7 @@ final class LiveCaption {
     }
     private static final class Session {
         final long id;
-        volatile boolean closed,failed,oem,shown;
+        volatile boolean closed,failed,oem,shown,engineStarted,engineReleased;
         volatile Worker worker;
         final AtomicInteger frames=new AtomicInteger(),displayed=new AtomicInteger();
         Session(long id){this.id=id;}
@@ -212,7 +219,7 @@ final class LiveCaption {
                 if(!s.active())return;
                 rc=(Integer)start.invoke(bf,"{}",listener);
                 if(rc!=0)throw new IllegalStateException("start_rc_"+rc);
-                started=true;Log.i(TAG,"LIVE_ENGINE_STARTED=1");
+                started=true;s.engineStarted=true;Log.i(TAG,"LIVE_ENGINE_STARTED=1");
                 int seq=0;
                 while(s.active()){
                     short[] pcm=queue.poll(250,TimeUnit.MILLISECONDS);
@@ -227,7 +234,7 @@ final class LiveCaption {
             finally{
                 if(started&&bf!=null)try{stop.invoke(bf);}catch(Throwable e){clean=false;}
                 if(bf!=null&&destroy!=null)try{destroy.invoke(bf);}catch(Throwable e){clean=false;}
-                queue.clear();
+                queue.clear();s.engineReleased=true;
                 Log.i(TAG,"LIVE_ENGINE_RELEASED="+(clean?1:0));
                 Probe.releaseLiveEngine(clean);
             }
@@ -256,6 +263,22 @@ final class LiveCaption {
                 }
             }catch(Throwable e){s.fail("callback_parse");}
         }
+    }
+    // Status-only UI: do not change PCM, engine lifecycle, or original caption rendering.
+    private static void updateStatus(){
+        if(Looper.myLooper()!=Looper.getMainLooper())return;
+        try{
+            Object f=fragment.get();Activity a=activity.get();
+            if(f==null||a==null||a.isDestroyed()||a.isFinishing())return;
+            Object v=getView.invoke(f);
+            if(!(v instanceof View))return;
+            Session s=session;
+            boolean eligible=s!=null||(recordState==3&&pausedEligible);
+            String label=LiveCaptionStatus.label(recordState,eligible,s!=null&&s.oem,
+                s!=null&&s.shown,s!=null&&s.failed,PowerPolicy.allowed(),
+                s!=null&&s.engineStarted,s!=null&&s.engineReleased);
+            STATUS.apply(a,(View)v,label);
+        }catch(Throwable ignored){}
     }
     private static void showList(Object f){
         try{
