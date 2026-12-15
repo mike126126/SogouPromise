@@ -128,7 +128,7 @@ public final class Probe implements IXposedHookLoadPackage {
     }
 
     public Probe() {
-        diagnostic("v0.17.2 entry constructed");
+        diagnostic("v0.18 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -164,9 +164,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         OemRecordingState.attach(a);
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v172.txt");
+                        File marker = new File(dir, "ready-v18.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.17.2 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.18 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File queue=new File(dir,"queue-v11");
@@ -210,6 +210,8 @@ public final class Probe implements IXposedHookLoadPackage {
                 }catch(Throwable e){diagnostic("History UI hook unavailable: "+e);}
                 try{NativeListStatus.install(p.classLoader);}
                 catch(Throwable e){diagnostic("Native list status hook unavailable: "+e);}
+                try{NativePairUi.install(p.classLoader);}
+                catch(Throwable e){diagnostic("Native pairing page unavailable: "+e);}
             }
         } catch (Throwable e) {
             diagnostic("initialization failed: " + e);
