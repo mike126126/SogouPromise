@@ -158,9 +158,19 @@ final class HistoryImport {
         return new ArrayList<>(rows.values());
     }
     static JSONObject readJson(File f)throws Exception{
-        if(!f.isFile()&&!new File(f.getPath()+".bak").isFile())return null;
-        if(f.length()>24L*1024*1024)throw new IOException("Metadata too large");
-        return new JSONObject(new String(new AtomicFile(f).readFully(),"UTF-8"));
+        // UI may read while a worker is committing an AtomicFile. Never invoke
+        // AtomicFile.openRead here: on Android 8 it can restore a backup.
+        File bak=new File(f.getPath()+".bak");
+        for(int tries=0;tries<3;tries++){
+            File chosen=bak.isFile()?bak:f;
+            if(!chosen.isFile())return null;
+            try(InputStream in=new FileInputStream(chosen);ByteArrayOutputStream bytes=new ByteArrayOutputStream()){
+                byte[] b=new byte[8192];int n;
+                while((n=in.read(b))!=-1){if(bytes.size()+n>24*1024*1024)throw new IOException("Metadata too large");bytes.write(b,0,n);}
+                return new JSONObject(bytes.toString("UTF-8"));
+            }catch(FileNotFoundException|JSONException race){Thread.sleep(20);}
+        }
+        throw new IOException("Metadata currently being written; refresh");
     }
     static File associated(File root,Entry e)throws Exception{
         File best=null;long latest=-1;
@@ -222,7 +232,7 @@ final class HistoryImport {
                 write(new File(stage,"history-source.json"),meta);
                 check.run();
                 if(!stage.renameTo(new File(new File(root,"inbox"),number)))throw new IOException("Publish failed");
-                stage=null;hashes.add(hash);result.put("status","submitted");
+                stage=null;hashes.add(hash);result.put("status","submitted").put("queue_sequence",number).put("normalized_sha256",hash);
             }catch(Exception ex){result.put("status","error").put("error",ex.toString());}
             finally{if(stage!=null)removeStage(stage);}
         }
