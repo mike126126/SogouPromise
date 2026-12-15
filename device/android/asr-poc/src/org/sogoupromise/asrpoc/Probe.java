@@ -128,7 +128,7 @@ public final class Probe implements IXposedHookLoadPackage {
     }
 
     public Probe() {
-        diagnostic("v0.17 entry constructed");
+        diagnostic("v0.17.1 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -164,9 +164,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         OemRecordingState.attach(a);
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v17.txt");
+                        File marker = new File(dir, "ready-v171.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.17 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.17.1 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File queue=new File(dir,"queue-v11");
@@ -208,6 +208,8 @@ public final class Probe implements IXposedHookLoadPackage {
                 try{NativeDetailUi.install(p.classLoader,(activity,entry)->startSelected(p.classLoader,activity,entry));
                     diagnostic("v0.15.1 native detail hook installed");
                 }catch(Throwable e){diagnostic("History UI hook unavailable: "+e);}
+                try{NativeListStatus.install(p.classLoader);}
+                catch(Throwable e){diagnostic("Native list status hook unavailable: "+e);}
             }
         } catch (Throwable e) {
             diagnostic("initialization failed: " + e);
@@ -306,6 +308,7 @@ public final class Probe implements IXposedHookLoadPackage {
         try{out.write(bytes);out.getFD().sync();atomic.finishWrite(out);}
         catch(Exception e){atomic.failWrite(out);throw e;}
         if(!java.util.Arrays.equals(bytes,atomic.readFully()))throw new IOException("Atomic file verification failed: "+file.getName());
+        if(java.util.Arrays.asList("progress.json","result.json","queue-status.json","history-v15-last-submit.json").contains(file.getName()))NativeListStatus.changed();
     }
     private static boolean cancelRequested(File dir){return new File(dir,"cancel.request").exists();}
     private static void progress(File dir,Checkpoint cp,String status)throws Exception{
