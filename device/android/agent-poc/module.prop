@@ -1,6 +1,6 @@
 id=sogoupromise_agent_poc
 name=SogouPromise Agent (E2 experimental)
-version=0.17-poc
-versionCode=17
+version=0.18-poc
+versionCode=18
 author=SogouPromise
-description=Native background recording dispatch experiment. No OEM system replacement or network upload.
+description=Native recording dispatch and HTTPS pairing. No audio upload or AI calls in this build.
