@@ -20,7 +20,7 @@ import (
  "time"
 )
 
-const version = "0.18-poc"
+const version = "0.18.2-poc"
 const socket = "@org.sogoupromise.agent.v16"
 const stateDir = "/data/local/sogoupromise-agent-v16"
 const workerBinary = "/data/local/sogoupromise-agent-v16-bin"
