@@ -79,6 +79,9 @@ func(r *syncRunner) start()( *net.UnixListener,error){
 func(r *syncRunner) connection(c *net.UnixConn){
  defer c.Close()
  uid,e:=peer(c);if e!=nil||uid!=1000{return}
+ r.permittedConnection(c)
+}
+func(r *syncRunner) permittedConnection(c *net.UnixConn){
  c.SetDeadline(time.Now().Add(3*time.Second))
  reader:=bufio.NewReaderSize(c,maxFrame)
  raw,e:=reader.ReadSlice('\n');if e!=nil{return}
