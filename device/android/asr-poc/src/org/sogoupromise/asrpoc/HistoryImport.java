@@ -128,6 +128,106 @@ final class HistoryImport {
             write(reportFile,report);
         }
     }
+    // v0.15: explicit selections from the OEM list. No automatic catalog-wide import.
+    static final class Entry {
+        final String id,title,path,language;final long duration,size,mtime;
+        Entry(String i,String t,String p,String l,long d,long s,long m){id=i;title=t;path=p;language=l;duration=d;size=s;mtime=m;}
+    }
+    static List<Entry> catalog(Context context)throws Exception{
+        File base=Environment.getExternalStorageDirectory().getCanonicalFile();
+        File dbFile=context.getDatabasePath("b1pro.db");
+        if(!dbFile.isFile())throw new IOException("OEM database absent");
+        Map<String,Entry> rows=new LinkedHashMap<>();Set<String> ambiguous=new HashSet<>();
+        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(dbFile.getPath(),null,SQLiteDatabase.OPEN_READONLY|SQLiteDatabase.NO_LOCALIZED_COLLATORS)){
+            if(!db.isReadOnly())throw new IOException("DB not read-only");
+            try(Cursor c=db.rawQuery("SELECT sessionId,title,recognizePath,sourceLanguage,audioDuration FROM session WHERE inTrash=0 AND recognizePath IS NOT NULL ORDER BY createStamp DESC LIMIT 1001",null)){
+                int count=0;
+                while(c.moveToNext()){
+                    if(++count>1000)throw new IOException("Catalog exceeds experimental limit");
+                    String id=c.getString(0),path=c.getString(2);
+                    if(id==null||!id.matches("-?[0-9]{1,20}")||path==null||!path.startsWith("/"))continue;
+                    File f=new File(path).getCanonicalFile();String prefix=base.getPath()+File.separator;
+                    if(!f.getPath().startsWith(prefix)||!f.getPath().substring(prefix.length()).matches(PATH_PATTERN)||!f.isFile())continue;
+                    if(rows.containsKey(id)){ambiguous.add(id);continue;}
+                    String title=c.getString(1);
+                    rows.put(id,new Entry(id,title==null||title.trim().isEmpty()?f.getName():title,f.getPath(),c.getString(3),c.getLong(4),f.length(),f.lastModified()));
+                }
+            }
+        }
+        for(String id:ambiguous)rows.remove(id);
+        return new ArrayList<>(rows.values());
+    }
+    static JSONObject readJson(File f)throws Exception{
+        if(!f.isFile()&&!new File(f.getPath()+".bak").isFile())return null;
+        if(f.length()>24L*1024*1024)throw new IOException("Metadata too large");
+        return new JSONObject(new String(new AtomicFile(f).readFully(),"UTF-8"));
+    }
+    static File associated(File root,Entry e)throws Exception{
+        File best=null;long latest=-1;
+        for(String folder:new String[]{"jobs","inbox"}){
+            File[] dirs=new File(root,folder).listFiles();if(dirs==null)continue;
+            for(File d:dirs){
+                if(!d.getName().matches("[0-9]{12}(-[a-f0-9]{64})?"))continue;
+                JSONObject m=readJson(new File(d,"history-source.json"));
+                if(m!=null&&e.id.equals(m.optString("session_id"))&&e.path.equals(m.optString("source_path"))
+                        &&e.size==m.optLong("source_size")&&e.mtime==m.optLong("source_mtime_ms")){
+                    long seq=Long.parseLong(d.getName().substring(0,12));
+                    if(seq>latest){latest=seq;best=d;}
+                }
+            }
+        }
+        return best;
+    }
+    static void submit(Context context,File root,List<String> ids,Check check)throws Exception{
+        if(ids.isEmpty()||ids.size()>5)throw new IOException("Select 1-5 recordings");
+        Map<String,Entry> rows=new HashMap<>();for(Entry e:catalog(context))rows.put(e.id,e);
+        long seq=0;Set<String> hashes=new HashSet<>();
+        for(String folder:new String[]{"jobs","duplicates","inbox"}){
+            File[] dirs=new File(root,folder).listFiles();if(dirs==null)throw new IOException("Queue missing");
+            for(File d:dirs){
+                String n=d.getName();if(!n.matches("[0-9]{12}(-[a-f0-9]{64})?"))continue;
+                seq=Math.max(seq,Long.parseLong(n.substring(0,12)));
+                if(n.length()>12)hashes.add(n.substring(13));
+                else {JSONObject m=readJson(new File(d,"history-source.json"));if(m!=null)hashes.add(m.optString("normalized_sha256"));}
+            }
+        }
+        JSONArray results=new JSONArray();
+        for(String id:new LinkedHashSet<>(ids)){
+            JSONObject result=new JSONObject().put("session_id",id);results.put(result);
+            File stage=null;
+            try{
+                check.run();
+                Entry e=rows.get(id);if(e==null)throw new IOException("Recording missing or in trash");
+                File old=associated(root,e);
+                if(old!=null){result.put("status","already_submitted");continue;}
+                File f=new File(e.path);Header h=Header.read(f);
+                if(h.samples<1||h.samples>6L*3600*RATE)throw new IOException("Unsupported duration");
+                if(root.getUsableSpace()<h.samples*2+32L*1024*1024)throw new IOException("Insufficient private disk space");
+                if(f.length()!=e.size||f.lastModified()!=e.mtime)throw new IOException("Source changed");
+                if(++seq>999999999999L)throw new IOException("Sequence exhausted");
+                String number=String.format(Locale.US,"%012d",seq);
+                stage=new File(root,"history-stage-"+UUID.randomUUID());if(!stage.mkdir())throw new IOException("Stage mkdir failed");
+                File wav=new File(stage,"working.wav");
+                String sourceHash=sha(f,check);normalize(f,wav,h,check);String hash=sha(wav,check);
+                if(e.size!=f.length()||e.mtime!=f.lastModified()||!sourceHash.equals(sha(f,check)))throw new IOException("Source changed");
+                if(hashes.contains(hash)){result.put("status","duplicate_audio");continue;}
+                // Recheck the record still exists outside trash before publishing.
+                boolean valid=false;
+                for(Entry fresh:catalog(context))if(fresh.id.equals(id)&&fresh.path.equals(e.path)&&fresh.size==e.size&&fresh.mtime==e.mtime)valid=true;
+                if(!valid)throw new IOException("Recording no longer eligible");
+                JSONObject meta=new JSONObject().put("schema",1).put("session_id",id).put("source_path",e.path)
+                    .put("source_size",e.size).put("source_mtime_ms",e.mtime).put("source_sha256",sourceHash)
+                    .put("source_rate",h.rate).put("source_channels",h.channels).put("normalized_samples",h.samples)
+                    .put("normalized_sha256",hash).put("queue_sequence",number).put("converter","pcm16_integer_box_v1");
+                write(new File(stage,"history-source.json"),meta);
+                check.run();
+                if(!stage.renameTo(new File(new File(root,"inbox"),number)))throw new IOException("Publish failed");
+                stage=null;hashes.add(hash);result.put("status","submitted");
+            }catch(Exception ex){result.put("status","error").put("error",ex.toString());}
+            finally{if(stage!=null)removeStage(stage);}
+        }
+        write(new File(root,"history-v15-last-submit.json"),new JSONObject().put("records",results));
+    }
     private static void removeStage(File dir){
         File[] entries=dir.listFiles();
         if(entries!=null)for(File f:entries){if(f.isDirectory())removeStage(f);else f.delete();}
