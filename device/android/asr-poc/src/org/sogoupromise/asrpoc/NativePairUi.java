@@ -106,7 +106,7 @@ final class NativePairUi {
             content.setFocusableInTouchMode(true);
         }
         void attach(LinearLayout original){
-            intro.setText("搜狗之约可将录音笔连接到你自己的服务器，在手机、平板和电脑上统一管理录音。");
+            intro.setText("搜狗之约将录音笔连接到你自己的服务器。绑定后，可使用搜狗之约 APP；录音同步功能正在开发中。");
             heading.setText("搜狗之约 APP");
             steps.setText("在浏览器中打开你的搜狗之约服务器，登录 APP 后进入设备管理，扫描录音笔上的二维码完成绑定。");
             serverHeading.setText("服务器设置");
@@ -134,7 +134,7 @@ final class NativePairUi {
             lp.gravity=Gravity.CENTER_HORIZONTAL;lp.setMargins(body.leftMargin,dp(8),body.rightMargin,dp(8));
             content.addView(b,lp);return b;
         }
-        void start(){marker("pair-v183-page.txt","opened native_image native_text_styles native_guide_buttons");log("v0.18.3 native pairing page attached");call("pair_verify",null,false);}
+        void start(){marker("pair-v183-page.txt","opened native_image native_text_styles native_guide_buttons");log("v0.18.3 native pairing page attached");call("pair_status",null,false);}
         boolean live(){return !closed&&!a.isFinishing()&&!a.isDestroyed()&&root.isAttachedToWindow()&&root.isShown();}
         void close(){
             closed=true;MAIN.removeCallbacks(refresh);qr.setImageDrawable(null);lastPng="";
@@ -210,7 +210,7 @@ final class NativePairUi {
                     qr.setVisibility(View.VISIBLE);
                     if(!qrReady){qrReady=true;marker("pair-v183-qr.txt","ready");}
                 }catch(Exception e){qr.setVisibility(View.GONE);lastPng="";}
-            }else{qr.setVisibility(View.GONE);qr.setImageDrawable(null);lastPng="";qrReady=false;}
+            }else if(qr.getVisibility()!=View.GONE||!lastPng.isEmpty()){qr.setVisibility(View.GONE);qr.setImageDrawable(null);lastPng="";qrReady=false;}
             if(bound&&online){ownAttempt=false;marker("pair-v183-bound.txt","verified "+v.optString("device_id"));}
         }
         void marker(String name,String value){
