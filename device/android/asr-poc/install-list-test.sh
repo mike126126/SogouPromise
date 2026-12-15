@@ -37,12 +37,12 @@ if [[ "$MODE" == install ]]; then
  remote "$B status" >"$T/agent.json"
  python3 -c 'import json,sys;a=json.load(open(sys.argv[1]));assert a["version"]=="0.17-poc" and a["uid"]==65534;assert any(r["state"]=="local_done" for r in a.get("recordings",[]));print("PASS: existing v0.17 Agent and completed recording preserved")' "$T/agent.json"
  "$ADB" install -r "$HERE/SogouPromise-ASR-Probe.apk"
- "$ADB" shell -n dumpsys package org.sogoupromise.asrpoc | grep -F 'versionName=0.17.1-poc'
+ "$ADB" shell -n dumpsys package org.sogoupromise.asrpoc | grep -F 'versionName=0.17.2-poc'
  APK="$("$ADB" shell -n pm path org.sogoupromise.asrpoc | tr -d '\r' | sed -n 's/^package://p' | head -n 1)"
  [[ "$APK" =~ ^/data/app/[a-zA-Z0-9._/+=-]+/base\.apk$ ]]
  remote "CLASSPATH=$APK app_process /system/bin org.sogoupromise.asrpoc.ScopeTool $APK $OEM"
  check_idle
- remote "rm -f $D/ready-v171.txt $D/list-v171-applied.log"
+ remote "rm -f $D/ready-v172.txt $D/list-v172-preview.log"
  "$ADB" reboot
  "$ADB" wait-for-device
  BOOT=0
@@ -54,10 +54,10 @@ if [[ "$MODE" == install ]]; then
  "$ADB" shell -n input keyevent 224
  "$ADB" shell -n am start -n "$OEM/com.sogou.iot.b1pro.launcher.Launcher"
  for i in $(seq 1 90); do
-  if remote "test -s $D/ready-v171.txt" && remote "$B status" >"$T/new-agent.json" 2>/dev/null; then break;fi
+  if remote "test -s $D/ready-v172.txt" && remote "$B status" >"$T/new-agent.json" 2>/dev/null; then break;fi
   sleep 2
  done
- remote "cat $D/ready-v171.txt"
+ remote "cat $D/ready-v172.txt"
  python3 - "$T/agent.json" "$T/new-agent.json" <<'PY'
 import json,sys
 a,b=[json.load(open(p)) for p in sys.argv[1:]]
@@ -82,20 +82,34 @@ state=json.loads(remote(b+' status'))
 queue=read(q+'/queue-status.json')
 print('AGENT:',state)
 print('QUEUE:',queue)
-ready=remote('cat '+d+'/ready-v171.txt')
-pid=re.fullmatch(r'v0\.17\.1 pid=(\d+)',ready).group(1)
-try:lines=remote('cat '+d+'/list-v171-applied.log 2>/dev/null').splitlines()
+ready=remote('cat '+d+'/ready-v172.txt')
+pid=re.fullmatch(r'v0\.17\.2 pid=(\d+)',ready).group(1)
+try:lines=remote('cat '+d+'/list-v172-preview.log 2>/dev/null').splitlines()
 except subprocess.CalledProcessError:lines=[]
-marked=set()
+import hashlib
+marked={}
 for line in lines:
- m=re.fullmatch(r'(\d+) (7f0a0274|7f0a0272) (\d+)',line)
- if m and m.group(3)==pid:marked.add(m.group(1))
+ m=re.fullmatch(r'(\d+) 7f0a026f (\d+) ([0-9a-f]{64})',line)
+ if m and m.group(2)==pid:marked[m.group(1)]=m.group(3)
 done={x['id'] for x in state.get('recordings',[]) if x['state']=='local_done' and x['engine']=='local'}
-print('VISIBLE_COMPLETED_ROW_IDS:',sorted(marked))
-print('AGENT_COMPLETED_ROW_IDS:',sorted(done))
-good=marked&done
-print('VERIFIED_STATUS_MATCH:',sorted(good))
-ok=bool(good)
-print('NATIVE_LIST_STATUS_TEST_PASS='+str(int(ok)))
+good=set()
+for name in remote('ls -1 '+q+'/jobs').splitlines():
+ if not re.fullmatch(r'\d{12}-[0-9a-f]{64}',name):continue
+ job=q+'/jobs/'+name
+ m=read(job+'/history-source.json')
+ if not m or str(m.get('session_id')) not in marked:continue
+ sid=str(m['session_id'])
+ r=read(job+'/result.json')
+ if not r or r.get('status')!='all_segments_confirmed' or r.get('input_sha256')!=m.get('normalized_sha256'):continue
+ # Match Java's ASCII \s plus ideographic space, and truncate by code point.
+ flat=re.sub(r'[ \t\n\x0b\f\r\u3000]+',' ',r.get('transcript','')).strip(''.join(chr(i) for i in range(33)))
+ if not flat:flat='（未识别到文字）'
+ if len(flat)>240:flat=flat[:240]+'…'
+ if hashlib.sha256(flat.encode('utf-8')).hexdigest()==marked[sid]:good.add(sid)
+print('PREVIEW_ROW_IDS:',sorted(marked))
+print('VERIFIED_TRANSCRIPT_PREVIEW_IDS:',sorted(good))
+print('VERIFIED_AGENT_COMPLETED_PREVIEWS:',sorted(good&done))
+ok=bool(good&done)
+print('NATIVE_LIST_PREVIEW_TEST_PASS='+str(int(ok)))
 sys.exit(0 if ok else 1)
 PY
