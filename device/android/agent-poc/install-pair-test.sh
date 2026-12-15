@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+trap 'echo "FAIL: line $LINENO exit=$?" >&2' ERR
+HERE="$(cd "$(dirname "$0")" && pwd)"
+ADB="$HOME/Downloads/platform-tools/adb"
+OEM=com.sogou.iot.dolphin.launcher
+D="/data/user/0/$OEM/files/sogoupromise-asr-poc"
+Q="$D/queue-v11"
+M="/data/adb/modules/sogoupromise_agent_poc"
+B="/data/local/sogoupromise-agent-v16-bin"
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+remote(){ "$ADB" shell -n "su -c '$1'"; }
+status(){ remote "$B status"; }
+check_idle(){
+ "$ADB" shell -T "su -c 'sh -s'" <<'DEVICE'
+set -e
+count=0
+for f in /proc/asound/card*/pcm*c/sub*/status; do
+ test -f "$f" || continue
+ test "$(head -n 1 "$f")" = closed || { echo "Capture busy: $f"; exit 1; }
+ count=$((count+1))
+done
+test "$count" -ge 9
+echo "PASS: $count capture channels closed"
+DEVICE
+ remote "cat $Q/queue-status.json" >"$T/queue.json"
+ python3 -c 'import json,sys;q=json.load(open(sys.argv[1]));assert q["status"]=="drained" and q["pending"]==0;print("PASS: ASR queue drained")' "$T/queue.json"
+}
+[[ -x "$ADB" ]]
+"$ADB" get-state
+[[ "$("$ADB" shell -n getprop ro.build.version.sdk | tr -d '\r')" == 27 ]]
+"$ADB" shell -n getprop ro.product.cpu.abilist | grep -F arm64-v8a
+"$ADB" shell -n pm path "$OEM" | grep -q '^package:'
+remote "test -f /data/adb/modules/s1_offline_translation/disable"
+MODE="$1"
+if [[ "$MODE" == install ]]; then
+ (cd "$HERE" && shasum -a 256 -c SHA256SUMS)
+ grep -Fx 'Signer #1 certificate SHA-256 digest: d07c48475da476bc5b3c5b5593f8b6855ef6e29d5d393a62ff9aa8731ed091f2' "$HERE/SIGNER.txt"
+ check_idle
+ status >"$T/old.json"
+ python3 - "$T/old.json" <<'PY'
+import json,sys
+s=json.load(open(sys.argv[1]));assert s['version']=='0.17-poc' and s['uid']==65534 and s['config']['engine']=='local' and not s.get('tasks')
+assert any(t['state']=='local_done' for t in s.get('recordings',[]))
+assert all(t['state'] not in ('pending_local','waiting_cloud') for t in s.get('recordings',[]))
+print('PASS: previous Agent state ready')
+PY
+ remote "test -f $M/module.prop && test ! -e $M/disable && test ! -e /data/adb/modules_update/sogoupromise_agent_poc && test ! -e /data/local/sogoupromise-agent-v16/cloud-binding.json"
+ STAMP=$(date +%Y%m%d-%H%M%S)
+ BACKUP="/data/adb/sogoupromise-agent-v17-backup-$STAMP"
+ remote "umask 077; mkdir $BACKUP && cp /data/local/sogoupromise-agent-v16/state.json $BACKUP/state.json && cp $M/module.prop $BACKUP/module.prop"
+ echo "Previous Agent state backup: $BACKUP"
+ STAGE="/data/local/tmp/sogoupromise-agent-v18-$$.zip"
+ "$ADB" push "$HERE/SogouPromise-Agent-Magisk.zip" "$STAGE"
+ remote "magisk --install-module $STAGE"
+ remote "rm -f $STAGE"
+ "$ADB" install -r "$HERE/SogouPromise-ASR-Probe.apk"
+ "$ADB" shell -n dumpsys package org.sogoupromise.asrpoc | grep -F 'versionName=0.18-poc'
+ APK="$("$ADB" shell -n pm path org.sogoupromise.asrpoc | tr -d '\r' | sed -n 's/^package://p' | head -n 1)"
+ [[ "$APK" =~ ^/data/app/[a-zA-Z0-9._/+=-]+/base\.apk$ ]]
+ remote "CLASSPATH=$APK app_process /system/bin org.sogoupromise.asrpoc.ScopeTool $APK $OEM"
+ check_idle
+ remote "rm -f $D/ready-v18.txt $D/agent-v18-handshake.json $D/agent-v18-handshake.json.bak $D/pair-v18-page.txt $D/pair-v18-qr.txt $D/pair-v18-bound.txt"
+ "$ADB" reboot
+ "$ADB" wait-for-device
+ BOOT=0
+ for i in $(seq 1 120); do
+  if [[ "$("$ADB" shell -n getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then BOOT=1;break;fi
+  sleep 2
+ done
+ [[ "$BOOT" == 1 ]]
+ for i in $(seq 1 60); do
+  if status >"$T/new.json" 2>/dev/null && python3 -c 'import json,sys;s=json.load(open(sys.argv[1]));assert s["version"]=="0.18-poc" and s["uid"]==65534' "$T/new.json"; then break;fi
+  sleep 2
+ done
+ python3 - "$T/old.json" "$T/new.json" <<'PY'
+import json,sys
+a,b=[json.load(open(p)) for p in sys.argv[1:]]
+assert b['version']=='0.18-poc' and a['config']==b['config'] and a.get('recordings',[])==b.get('recordings',[])
+assert a.get('tasks',[])==b.get('tasks',[])
+print('AGENT_STATE_PRESERVED=1')
+PY
+ remote "$B pair_status" >"$T/pair.json"
+ python3 - "$T/pair.json" <<'PY'
+import json,re,sys
+p=json.load(open(sys.argv[1]))
+assert p['ok'] and p['version']=='0.18-poc' and p['uid']==65534
+v=p['pair'];assert re.fullmatch('[a-f0-9]{32}',v['device_id']) and not v['bound'] and v['state']=='unconfigured'
+assert 'qr_png' not in v and 'device_token' not in v
+print('PAIR_FOUNDATION_READY=1',{'state':v['state'],'device_id':v['device_id']})
+PY
+ remote "ls -ln /data/local/sogoupromise-agent-v16/cloud-binding.json"
+ "$ADB" shell -n input keyevent 224
+ "$ADB" shell -n am start -n "$OEM/com.sogou.iot.b1pro.launcher.Launcher"
+ for i in $(seq 1 60); do
+  if remote "test -s $D/ready-v18.txt && test -s $D/agent-v18-handshake.json"; then break;fi
+  sleep 2
+ done
+ remote "cat $D/ready-v18.txt"
+ remote "cat $D/agent-v18-handshake.json" >"$T/h.json"
+ python3 - "$T/h.json" "$T/new.json" <<'PY'
+import json,sys
+h,s=[json.load(open(p)) for p in sys.argv[1:]]
+assert h['protocol']=='0.18-poc' and h['agent_pid']==s['pid'] and h['agent_uid']==65534 and h['oem_uid']==1000
+print('OEM_HANDSHAKE_PASS=1')
+PY
+ echo "SETUP_PASS=1 — open original 多端同步, set HTTPS origin and scan with your existing PWA."
+ exit 0
+fi
+[[ "$MODE" == inspect ]]
+python3 - "$ADB" "$D" "$B" <<'PY'
+import json,re,subprocess,sys
+adb,d,b=sys.argv[1:]
+def remote(cmd):
+ return subprocess.check_output([adb,'shell','-n',"su -c '"+cmd+"'"],text=True).strip()
+def marker(name):
+ try:return remote('cat '+d+'/'+name+' 2>/dev/null')
+ except subprocess.CalledProcessError:return ''
+s=json.loads(remote(b+' status'));p=json.loads(remote(b+' pair_status'))
+v=p['pair'];assert 'qr_png' not in v and 'device_token' not in v
+page,qr,bound=[marker(n) for n in ['pair-v18-page.txt','pair-v18-qr.txt','pair-v18-bound.txt']]
+print('PAIR_STATE:',{k:v.get(k) for k in ['state','bound','online','message','device_id']})
+print('OEM_PAGE:',page,'QR:',qr,'BOUND:',bound)
+print('LOCAL_TASKS:',{'engine':s['config']['engine'],'completed':sum(x['state']=='local_done' for x in s.get('recordings',[]))})
+permissions=remote('ls -ln /data/local/sogoupromise-agent-v16/cloud-binding.json')
+print('BINDING_FILE:',permissions)
+parts=permissions.split()
+ok=bool(p['version']=='0.18-poc' and p['uid']==65534 and v['bound'] and v['online'] and v['state']=='bound' and page and qr and bound.startswith('verified '+v['device_id']+' pid=') and parts[0]=='-rw-------' and parts[2:4]==['65534','65534'])
+print('NATIVE_PAIRING_TEST_PASS='+str(int(ok)))
+sys.exit(0 if ok else 1)
+PY
