@@ -20,7 +20,7 @@ var shellTypes=map[string]string{
  "sw.js":"text/javascript; charset=utf-8",
  "style.css":"text/css; charset=utf-8",
  "manifest.webmanifest":"application/manifest+json",
- "logo.webp":"image/webp","device-e1.webp":"image/webp",
+ "logo.webp":"image/webp","device-e1.webp":"image/webp","device-e2.webp":"image/webp",
  "icon-app-192.png":"image/png","icon-app-512.png":"image/png","icon-app-maskable.png":"image/png",
  "ios-startup-1080x2340.png":"image/png",
  "ios-startup-1125x2436.png":"image/png",
