@@ -59,7 +59,7 @@ func TestE1P2PairingProtocol(t *testing.T){
  }))
  defer server.Close();origin=server.URL
  roots:=x509.NewCertPool();roots.AddCert(server.Certificate())
- dir:=t.TempDir();m,e:=newCloud(dir,cloudHTTP(roots));if e!=nil{t.Fatal(e)}
+ dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)};m,e:=newCloud(dir,cloudHTTP(roots));if e!=nil{t.Fatal(e)}
  initial:=m.disk.Device
  if _,e=m.command(request{Op:"pair_config",Origin:"http://example.com"},1000);e==nil{t.Fatal("HTTP allowed")}
  if _,e=m.command(request{Op:"pair_config",Origin:origin},2000);e==nil{t.Fatal("unauthorized peer")}
@@ -88,7 +88,7 @@ func TestE1P2PairingProtocol(t *testing.T){
  mu.Lock();defer mu.Unlock();if !revoked||counts["/v1/devices/enroll"]!=1{t.Fatal("unexpected enrollment or revocation")}
 }
 func TestPendingBindingRecovery(t *testing.T){
- dir:=t.TempDir()
+ dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  server:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   if r.URL.Path!="/v2/device/status"{t.Error("unexpected retry of expired enrollment");http.Error(w,"bad",400);return}
   var req map[string]string;_ =json.NewDecoder(r.Body).Decode(&req)
