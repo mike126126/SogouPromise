@@ -64,7 +64,7 @@ PY
  [[ "$OLDAPK" =~ ^/data/app/[a-zA-Z0-9._/+=-]+/base\.apk$ ]]
  remote "cp $OLDAPK $BACKUP/previous-probe.apk && chmod 600 $BACKUP/previous-probe.apk"
  echo "Previous private Agent state and binaries backup: $BACKUP"
- STAGE="/data/local/tmp/sogoupromise-agent-v193-$.zip"
+ STAGE="/data/local/tmp/sogoupromise-agent-v193-$$.zip"
  "$ADB" push "$HERE/SogouPromise-Agent-Magisk.zip" "$STAGE"
  remote "magisk --install-module $STAGE"
  remote "rm -f $STAGE"
@@ -142,7 +142,7 @@ if [[ "$MODE" == enable ]]; then
  remote "touch $D/sync-v193-prepare; chmod 644 $D/sync-v193-prepare"
  "$ADB" shell -n input keyevent 224
  "$ADB" shell -n am start -n "$OEM/com.sogou.iot.b1pro.launcher.Launcher"
- echo "Preparing fresh baseline; keep recorder idle."
+ echo "Preparing fresh baseline; keep recorder idle and return to recorder home once if already visible."
  BASELINE=0
  for i in $(seq 1 60); do
   if remote "test -s $D/sync-v193-baseline.json"; then BASELINE=1;break;fi

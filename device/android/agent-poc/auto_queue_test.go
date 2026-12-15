@@ -66,3 +66,23 @@ func TestAutoQueueAuthorizationDurabilityAndIsolation(t *testing.T){
  if _,e=q.ready(bb.Record);e==nil{t.Fatal("old binding reused")}
  if e=q.setEnabled(0,true);e==nil{t.Fatal("old queue reauthorized silently")}
 }
+
+func TestAutoQueueQuotaAndReclaim(t *testing.T){
+ dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
+ q,e:=openAutoQueue(dir);if e!=nil{t.Fatal(e)}
+ var first string
+ for i,id:=range []string{"1","2","3","4"}{
+  v:=spoolOffer{id,strings.Repeat("a",64),"local",spoolLimit,strings.Repeat("b",64),0,digest(nil)}
+  rec:=digest([]byte("android-record-v1\n"+v.ID+"\n"+v.Fingerprint))
+  m:=spoolManifest{1,v,strings.Repeat("c",32),strings.Repeat("d",64),rec}
+  if e=os.Mkdir(q.recordDir(rec),0700);e!=nil{t.Fatal(e)}
+  if e=atomicJSON(filepath.Join(q.recordDir(rec),"manifest.json"),m);e!=nil{t.Fatal(e)}
+  if i==0{first=rec}
+ }
+ next:=spoolOffer{"5",strings.Repeat("a",64),"local",100,strings.Repeat("b",64),0,digest(nil)}
+ if e=q.admit(next);e==nil{t.Fatal("queue byte limit ignored")}
+ p,e:=q.progress(first);if e!=nil{t.Fatal(e)}
+ p.Phase="done";p.Receipt=strings.Repeat("e",64)
+ if e=q.saveProgress(p);e!=nil{t.Fatal(e)}
+ if e=q.admit(next);e!=nil{t.Fatal("completed staging budget not released",e)}
+}
