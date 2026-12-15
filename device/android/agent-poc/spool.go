@@ -79,6 +79,10 @@ func spoolConnection(c *net.UnixConn,dir,root string){
  receiveSpool(c,dir,root)
 }
 func receiveSpool(c *net.UnixConn,dir,root string){
+ receiveSpoolMode(c,dir,root,nil)
+}
+// A separate automatic queue never overwrites the accepted v0.19.2 test slot.
+func receiveSpoolMode(c *net.UnixConn,dir,root string,q *autoQueue){
  c.SetDeadline(time.Now().Add(5*time.Second))
  respond:=func(v spoolAck){_ =c.SetWriteDeadline(time.Now().Add(3*time.Second));_ =json.NewEncoder(c).Encode(v)}
  fail:=func(msg string){respond(spoolAck{Error:msg})}
@@ -89,12 +93,15 @@ func receiveSpool(c *net.UnixConn,dir,root string){
  if e=dec.Decode(&v);e!=nil||dec.Decode(new(any))!=io.EOF||!spoolValid(v){fail("invalid offer");return}
  manifest,e:=spoolIdentity(dir,v);if e!=nil{fail(e.Error());return}
  dest:=filepath.Join(root,"ready")
+ if q!=nil{if e=q.authorized(manifest);e!=nil{fail(e.Error());return};dest=q.recordDir(manifest.Record)}
  if _,e=os.Lstat(dest);e==nil{
   var old spoolManifest
+  if q!=nil&&readPrivate(filepath.Join(dest,"manifest.json"),&old)==nil&&old==manifest&&q.completed(manifest.Record){respond(spoolAck{OK:true,Phase:"done",Record:manifest.Record});return}
   if readPrivate(filepath.Join(dest,"manifest.json"),&old)==nil&&old==manifest&&verifySpoolFile(filepath.Join(dest,"audio.wav"),v.Size,v.SHA)&&verifySpoolFile(filepath.Join(dest,"transcript.txt"),v.TextSize,v.TextSHA){respond(spoolAck{OK:true,Phase:"staged",Record:manifest.Record});return}
   fail("single test spool occupied");return
  }else if !os.IsNotExist(e){fail("spool unavailable");return}
- // Only one serial client, one private test spool. A failed transfer is never published.
+ // Only one serial client per listener. A failed transfer is never published.
+ if q!=nil{if e=q.admit(v);e!=nil{fail(e.Error());return}}
  var space syscall.Statfs_t
  if e=syscall.Statfs(root,&space);e!=nil||uint64(space.Bavail)*uint64(space.Bsize)<uint64(v.Size+v.TextSize+spoolReserve){fail("insufficient recording storage reserve");return}
  stage,e:=os.MkdirTemp(root,".incoming-");if e!=nil{fail("spool unavailable");return};defer os.RemoveAll(stage)
@@ -105,6 +112,7 @@ func receiveSpool(c *net.UnixConn,dir,root string){
  c.SetReadDeadline(time.Now().Add(5*time.Second))
  if b,e:=r.ReadByte();e!=nil||b!=1{fail("publication not confirmed");return}
  fresh,e:=spoolIdentity(dir,v);if e!=nil||fresh!=manifest{fail("binding or task changed");return}
+ if q!=nil{if e=q.authorized(manifest);e!=nil{fail(e.Error());return}}
  if e=atomicJSON(filepath.Join(stage,"manifest.json"),manifest);e!=nil{fail("manifest persistence failed");return}
  if e=os.Rename(stage,dest);e!=nil{fail("publication failed");return}
  d,e:=os.Open(root);if e!=nil{fail("publication not confirmed");return};e=d.Sync();d.Close();if e!=nil{fail("publication not confirmed");return}

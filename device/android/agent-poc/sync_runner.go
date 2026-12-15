@@ -134,7 +134,9 @@ func(r *syncRunner) permittedConnection(c *net.UnixConn){
  }
 }
 func(r *syncRunner) upload(ctx context.Context,m spoolManifest,p syncProgress,b cloudDisk,guard func()error)(string,error){
- root:=filepath.Join(r.dir,"sync-spool-v19","ready")
+ return r.uploadFrom(ctx,filepath.Join(r.dir,"sync-spool-v19","ready"),m,p,b,guard)
+}
+func(r *syncRunner) uploadFrom(ctx context.Context,root string,m spoolManifest,p syncProgress,b cloudDisk,guard func()error)(string,error){
  if e:=guard();e!=nil{return "",e}
  if !verifySpoolFile(filepath.Join(root,"transcript.txt"),m.Offer.TextSize,m.Offer.TextSHA){return "",errors.New("local transcript integrity failed")}
  raw,e:=os.ReadFile(filepath.Join(root,"transcript.txt"));if e!=nil||!utf8.Valid(raw)||digest(raw)!=m.Offer.TextSHA{return "",errors.New("local transcript unavailable")}
