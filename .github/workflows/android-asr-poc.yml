@@ -78,7 +78,7 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="18" android:versionName="0.17-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="19" android:versionName="0.17.1-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
@@ -115,40 +115,11 @@ jobs:
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee "$GITHUB_WORKSPACE/asr-output/SIGNER.txt"
           "$BT/aapt2" dump badging "$APK"
           grep -Fx 'Signer #1 certificate SHA-256 digest: d07c48475da476bc5b3c5b5593f8b6855ef6e29d5d393a62ff9aa8731ed091f2' "$GITHUB_WORKSPACE/asr-output/SIGNER.txt"
-          cp "$GITHUB_WORKSPACE/device/android/asr-poc/install-and-test.sh" "$GITHUB_WORKSPACE/asr-output/"
-          bash -n "$GITHUB_WORKSPACE/asr-output/install-and-test.sh"
-          (cd "$GITHUB_WORKSPACE/asr-output" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt install-and-test.sh > SHA256SUMS)
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.25.x'
-          cache: false
-      - name: Test and compile Android native agent and package Magisk module
-        shell: bash
-        run: |
-          set -euo pipefail
-          SRC="$GITHUB_WORKSPACE/device/android/agent-poc"
-          OUT="$GITHUB_WORKSPACE/asr-output"
-          W=$(mktemp -d)
-          trap 'rm -rf "$W"' EXIT
-          cd "$SRC"
-          go test -v ./...
-          go vet ./...
-          mkdir -p "$W/module/bin"
-          CGO_ENABLED=0 GOOS=android GOARCH=arm64 GOARM64=v8.0 go build -trimpath -ldflags='-s -w' -o "$W/module/bin/sogoupromise-agent" .
-          file "$W/module/bin/sogoupromise-agent"
-          readelf -h "$W/module/bin/sogoupromise-agent"
-          for f in module.prop service.sh customize.sh uninstall.sh; do cp "$f" "$W/module/"; done
-          chmod 755 "$W/module/bin/sogoupromise-agent" "$W/module/"*.sh
-          bash -n "$W/module/service.sh"
-          bash -n "$W/module/customize.sh"
-          bash -n "$W/module/uninstall.sh"
-          (cd "$W/module" && zip -qr "$OUT/SogouPromise-Agent-Magisk.zip" .)
-          cp "$SRC/install-auto-test.sh" "$OUT/"
-          rm -f "$OUT/install-and-test.sh"
-          bash -n "$OUT/install-auto-test.sh"
-          (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt SogouPromise-Agent-Magisk.zip install-auto-test.sh > SHA256SUMS)
+          cp "$GITHUB_WORKSPACE/device/android/asr-poc/install-list-test.sh" "$GITHUB_WORKSPACE/asr-output/"
+          bash -n "$GITHUB_WORKSPACE/asr-output/install-list-test.sh"
+          (cd "$GITHUB_WORKSPACE/asr-output" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt install-list-test.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-Agent-v0.17
+          name: SogouPromise-Agent-v0.17.1
           path: asr-output/
           retention-days: 7
