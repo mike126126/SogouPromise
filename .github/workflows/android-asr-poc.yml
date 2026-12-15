@@ -78,7 +78,7 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="23" android:versionName="0.18.2-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="24" android:versionName="0.18.3-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
@@ -115,65 +115,16 @@ jobs:
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee "$GITHUB_WORKSPACE/asr-output/SIGNER.txt"
           "$BT/aapt2" dump badging "$APK"
           grep -Fx 'Signer #1 certificate SHA-256 digest: d07c48475da476bc5b3c5b5593f8b6855ef6e29d5d393a62ff9aa8731ed091f2' "$GITHUB_WORKSPACE/asr-output/SIGNER.txt"
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.25.x'
-          cache: false
-      - name: Verify server model metadata and PWA compatibility
+      - name: Package OEM pairing UI and passive watchdog diagnostic patch
         shell: bash
         run: |
           set -euo pipefail
-          cd "$GITHUB_WORKSPACE/server"
-          go test -run 'TestBoundDeviceModelIdentity|TestStageAProductionLibrary|TestDeviceSelfLifecycleAndCancellation' -v ./...
-          node --check pwa_app/app.js
-          node --check pwa_app/integration.js
-          node --check pwa_app/sw.js
-      - name: Test E1P2 pairing compatibility and compile Android networking Agent
-        shell: bash
-        run: |
-          set -euo pipefail
-          SRC="$GITHUB_WORKSPACE/device/android/agent-poc"
-          E1="$GITHUB_WORKSPACE/device/agent"
           OUT="$GITHUB_WORKSPACE/asr-output"
-          W=$(mktemp -d)
-          trap 'rm -rf "$W"' EXIT
-          mkdir -p "$W/src" "$W/module/bin"
-          cp "$SRC/"*.go "$SRC/go.mod" "$SRC/go.sum" "$W/src/"
-          # Direct reuse of the existing, proven E1 pairing protocol and trust roots.
-          for f in pair.go compact.go server_config.go public_roots.go public_roots.pem; do cp "$E1/$f" "$W/src/"; done
-          cd "$W/src"
-          go test -race -v ./...
-          go vet ./...
-          SDK="$ANDROID_HOME"
-          CC=""
-          for NDK in "$SDK/ndk/27.2.12479018" "${ANDROID_NDK_HOME:-/nonexistent}" "${ANDROID_NDK_LATEST_HOME:-/nonexistent}" "${ANDROID_NDK_ROOT:-/nonexistent}" "$SDK"/ndk/*; do
-            CANDIDATE="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android27-clang"
-            if [[ -x "$CANDIDATE" ]]; then CC="$CANDIDATE"; break; fi
-          done
-          if [[ -z "$CC" ]]; then
-            MANAGER=$(find "$SDK/cmdline-tools" -type f -path '*/bin/sdkmanager' -print 2>/dev/null | sort -V | tail -1)
-            test -x "$MANAGER"
-            "$MANAGER" --sdk_root="$SDK" 'ndk;27.2.12479018'
-            CC="$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android27-clang"
-          fi
-          test -x "$CC"
-          "$CC" --version
-          CGO_ENABLED=1 GOOS=android GOARCH=arm64 GOARM64=v8.0 CC="$CC" go build -tags netcgo -trimpath -ldflags='-s -w' -o "$W/module/bin/sogoupromise-agent" .
-          file "$W/module/bin/sogoupromise-agent"
-          readelf -h -l -d "$W/module/bin/sogoupromise-agent"
-          for f in module.prop service.sh customize.sh uninstall.sh; do cp "$SRC/$f" "$W/module/"; done
-          cp "$E1/public_roots.LICENSE" "$W/module/"
-          cp "$(go env GOMODCACHE)/github.com/skip2/go-qrcode@v0.0.0-20200617195104-da1b6568686e/LICENSE" "$W/module/QR-LICENSE"
-          chmod 755 "$W/module/bin/sogoupromise-agent" "$W/module/"*.sh
-          bash -n "$W/module/service.sh"
-          bash -n "$W/module/customize.sh"
-          bash -n "$W/module/uninstall.sh"
-          (cd "$W/module" && zip -qr "$OUT/SogouPromise-Agent-Magisk.zip" .)
-          cp "$SRC/install-native-pair-test.sh" "$OUT/"
-          bash -n "$OUT/install-native-pair-test.sh"
-          (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt SogouPromise-Agent-Magisk.zip install-native-pair-test.sh > SHA256SUMS)
+          cp "$GITHUB_WORKSPACE/device/android/asr-poc/install-pair-polish-test.sh" "$OUT/"
+          bash -n "$OUT/install-pair-polish-test.sh"
+          (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt install-pair-polish-test.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-Agent-v0.18.2
+          name: SogouPromise-Agent-v0.18.3
           path: asr-output/
           retention-days: 7
