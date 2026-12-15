@@ -59,7 +59,7 @@ PY
  BACKUP="/data/adb/sogoupromise-agent-v183-backup-$STAMP"
  remote "umask 077; mkdir $BACKUP && cp /data/local/sogoupromise-agent-v16/state.json $BACKUP/state.json && cp /data/local/sogoupromise-agent-v16/cloud-binding.json $BACKUP/cloud-binding.json && cp $M/module.prop $BACKUP/module.prop && chmod 600 $BACKUP/cloud-binding.json"
  echo "Previous private Agent state backup: $BACKUP"
- STAGE="/data/local/tmp/sogoupromise-agent-v191-$.zip"
+ STAGE="/data/local/tmp/sogoupromise-agent-v191-$$.zip"
  "$ADB" push "$HERE/SogouPromise-Agent-Magisk.zip" "$STAGE"
  remote "magisk --install-module $STAGE"
  remote "rm -f $STAGE"
