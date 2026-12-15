@@ -20,9 +20,7 @@ jobs:
           from PIL import Image, ImageChops
           import urllib.request, io, base64
           urls = {
-            "e2": ["https://ifdalivestorage.blob.core.windows.net/user-uploads/75437/308293/00000000-0000-0000-0000-000000000000/45771.jpg"],
-            "e1a": ["https://2a.zol-img.com.cn/product/204/680/ceY9eyFTT8pzQ.jpg", "https://2a.zol-img.com.cn/product/204_500x2000/680/ceY9eyFTT8pzQ.jpg"],
-            "e1b": ["https://2b.zol-img.com.cn/product/204/681/ceq8XNpWxI8U.jpg", "https://2b.zol-img.com.cn/product/204_500x2000/681/ceq8XNpWxI8U.jpg"],
+            "e2": ["https://ifdalivestorage.blob.core.windows.net/user-uploads/75437/308293/00000000-0000-0000-0000-000000000000/01_20200929_for_if2493.jpg"],
           }
           for name, choices in urls.items():
             for url in choices:
