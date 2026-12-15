@@ -11,12 +11,14 @@ import (
  "os"
  "path/filepath"
  "strings"
+ "syscall"
  "time"
 )
 
 const spoolSocket="@org.sogoupromise.agent.spool.v19"
 const spoolLimit=64<<20
 const spoolTextLimit=4<<20
+const spoolReserve=128<<20
 type spoolOffer struct{
  ID string `json:"id"`
  Fingerprint string `json:"fingerprint"`
@@ -93,6 +95,8 @@ func receiveSpool(c *net.UnixConn,dir,root string){
   fail("single test spool occupied");return
  }else if !os.IsNotExist(e){fail("spool unavailable");return}
  // Only one serial client, one private test spool. A failed transfer is never published.
+ var space syscall.Statfs_t
+ if e=syscall.Statfs(root,&space);e!=nil||uint64(space.Bavail)*uint64(space.Bsize)<uint64(v.Size+v.TextSize+spoolReserve){fail("insufficient recording storage reserve");return}
  stage,e:=os.MkdirTemp(root,".incoming-");if e!=nil{fail("spool unavailable");return};defer os.RemoveAll(stage)
  respond(spoolAck{OK:true,Phase:"send",Record:manifest.Record})
  if e=spoolRead(c,r,filepath.Join(stage,"audio.wav"),v.Size,v.SHA);e!=nil{fail("audio transfer incomplete");return}
