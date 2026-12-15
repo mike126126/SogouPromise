@@ -1,0 +1,251 @@
+package org.sogoupromise.asrpoc;
+
+import android.app.Activity;
+import android.content.Context;
+import android.os.*;
+import android.view.*;
+import android.widget.*;
+import de.robv.android.xposed.*;
+import org.json.*;
+import java.io.*;
+import java.lang.reflect.*;
+import java.util.*;
+
+/** E2 detail-only bridge. No OEM database writes, no alternate recording list. */
+final class NativeDetailUi {
+    interface Submit { boolean run(Activity a,HistoryImport.Entry entry); }
+    private static final int ROOT=0x7f0a018b, BAR=0x7f0a0194, BUTTON=0x7f0a00fb,
+        TIPS=0x7f0a0713, PROGRESS=0x7f0a0482, LIST=0x7f0a04f0,
+        TOP=0x7f0a0377, BOTTOM=0x7f0a0388;
+    private static final int TRANS_TEXT=0x7f1204de;
+    private static final Map<Object,Controller> active=new WeakHashMap<>();
+    private static Field detailSession,fragmentSessionId,sentenceList,fullTextParagraphs,currentListType;
+    private static Method getActivity,getView,getSessionId,getRecognizePath,getInTrash,getSessionType,getSourceLanguage,getTargetLanguage;
+    private static void log(String s){
+        android.util.Log.i("SogouASRProbe",s);
+        try{XposedBridge.class.getMethod("log",String.class).invoke(null,"SogouASRProbe "+s);}catch(Exception ignored){}
+    }
+    static void install(ClassLoader cl,Submit submit)throws Exception{
+        Class<?> f=Class.forName("com.sogou.iot.b1pro.launcher.ui.record.recorddetail.RecordDetailFragment",false,cl);
+        Class<?> s=Class.forName("com.sogou.iot.b1pro.launcher.db.Session",false,cl);
+        detailSession=field(f,"detailSession");fragmentSessionId=field(f,"sessionId");
+        sentenceList=field(f,"sentenceList");fullTextParagraphs=field(f,"fullTextParagraphs");currentListType=field(f,"currentListType");
+        getActivity=f.getMethod("getActivity");getView=f.getMethod("getView");
+        getSessionId=s.getMethod("getSessionId");getRecognizePath=s.getMethod("getRecognizePath");
+        getInTrash=s.getMethod("getInTrash");getSessionType=s.getMethod("getSessionType");
+        getSourceLanguage=s.getMethod("getSourceLanguage");getTargetLanguage=s.getMethod("getTargetLanguage");
+        Method created=f.getDeclaredMethod("onViewCreated",View.class,Bundle.class);
+        Method refresh=f.getDeclaredMethod("refreshView"),show=f.getDeclaredMethod("showTransView");
+        Method destroyed=f.getDeclaredMethod("onDestroyView");
+        XposedBridge.hookMethod(created,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p){
+                try{
+                    Controller old=active.remove(p.thisObject);if(old!=null)old.close();
+                    View v=(View)p.args[0];Activity a=(Activity)getActivity.invoke(p.thisObject);
+                    if(a==null||v==null||v.getId()!=ROOT||!(v instanceof ViewGroup)||
+                        !"androidx.constraintlayout.widget.ConstraintLayout".equals(v.getClass().getName()))return;
+                    Controller c=new Controller(a,(ViewGroup)v,p.thisObject,submit);active.put(p.thisObject,c);c.start();
+                }catch(Throwable e){log("v0.15.1 detail attach refused: "+e.getClass().getSimpleName());}
+            }
+        });
+        XC_MethodHook update=new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p){
+                Controller c=active.get(p.thisObject);if(c!=null)c.rebind();
+            }
+        };
+        XposedBridge.hookMethod(refresh,update);XposedBridge.hookMethod(show,update);
+        XposedBridge.hookMethod(destroyed,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p){
+                Controller c=active.remove(p.thisObject);if(c!=null)c.close();
+            }
+        });
+    }
+    private static Field field(Class<?> c,String n)throws Exception{Field f=c.getDeclaredField(n);f.setAccessible(true);return f;}
+    private static String str(Object o){return o==null?"":String.valueOf(o);}
+    private static boolean empty(Object o){return o instanceof Collection&&((Collection<?>)o).isEmpty();}
+    private static final class Key {
+        final String id,path;final long size,mtime;
+        Key(String i,String p,long n,long m){id=i;path=p;size=n;mtime=m;}
+        boolean same(Key o){return o!=null&&id.equals(o.id)&&path.equals(o.path)&&size==o.size&&mtime==o.mtime;}
+        boolean matches(HistoryImport.Entry e){return e!=null&&id.equals(e.id)&&path.equals(e.path)&&size==e.size&&mtime==e.mtime;}
+    }
+    private static final class State {
+        final HistoryImport.Entry entry;final String phase,info,transcript;final int percent;
+        State(HistoryImport.Entry e,String p,String i,String t,int n){entry=e;phase=p;info=i;transcript=t;percent=n;}
+    }
+    private static final class Controller {
+        final Activity a;final ViewGroup root;final Object fragment;final Submit submit;
+        final Button button;final TextView tips;final ProgressBar progress;final View bar,list;
+        final Handler handler=new Handler(Looper.getMainLooper());
+        final String originalLabel;final CharSequence originalTips;
+        boolean closed,reading,owned,preparing;long submittedAt;Key key;State state;
+        ScrollView transcriptView;TextView transcriptText;
+        final Runnable tick=this::poll;
+        Controller(Activity a,ViewGroup r,Object f,Submit s)throws Exception{
+            this.a=a;root=r;fragment=f;submit=s;
+            View b=r.findViewById(BUTTON),t=r.findViewById(TIPS),p=r.findViewById(PROGRESS);
+            bar=r.findViewById(BAR);list=r.findViewById(LIST);
+            if(!(b instanceof Button)||!(t instanceof TextView)||!(p instanceof ProgressBar)||bar==null||
+                list==null||list.getParent()!=r||b.getParent()!=bar)throw new IOException("Unexpected detail layout");
+            button=(Button)b;tips=(TextView)t;progress=(ProgressBar)p;
+            originalLabel=r.getResources().getString(TRANS_TEXT);
+            if(!"立即转写".equals(originalLabel.trim()))throw new IOException("Unexpected transfer label");
+            originalTips=tips.getText();
+        }
+        void start(){handler.post(tick);}
+        void close(){closed=true;handler.removeCallbacksAndMessages(null);removeTranscript();}
+        boolean live(){return !closed&&!a.isFinishing()&&!a.isDestroyed()&&root.isAttachedToWindow()&&root.isShown();}
+        Key current()throws Exception{
+            if(getView.invoke(fragment)!=root)return null;
+            Object s=detailSession.get(fragment);
+            if(s==null)return null;
+            long sid=((Number)getSessionId.invoke(s)).longValue();
+            if(sid<=0||sid!=fragmentSessionId.getLong(fragment)||((Number)getInTrash.invoke(s)).intValue()!=0)return null;
+            if(!"Shorthand".equals(str(getSessionType.invoke(s))))return null;
+            String language=str(getSourceLanguage.invoke(s)).toLowerCase(Locale.ROOT);
+            if(!language.isEmpty()&&!language.startsWith("zh"))return null;
+            String target=str(getTargetLanguage.invoke(s));
+            if(!target.isEmpty()&&!target.equalsIgnoreCase("null")&&!target.equalsIgnoreCase(language))return null;
+            String p=str(getRecognizePath.invoke(s));
+            if(!p.startsWith("/"))return null;
+            File file=new File(p).getCanonicalFile();if(!file.isFile())return null;
+            return new Key(Long.toString(sid),file.getPath(),file.length(),file.lastModified());
+        }
+        boolean canOwn(){
+            return bar.getVisibility()==View.VISIBLE&&button.getVisibility()==View.VISIBLE&&
+                (owned||originalLabel.contentEquals(button.getText()));
+        }
+        void rebind(){
+            if(closed)return;
+            try{if(canOwn())bind();}catch(Throwable ignored){}
+        }
+        void bind(){
+            owned=true;button.setOnClickListener(v->click());render();
+        }
+        void poll(){
+            if(closed)return;
+            handler.postDelayed(tick,2000L);
+            if(!live()){removeTranscript();return;}
+            try{
+                if(!canOwn()){removeTranscript();return;}
+                if(!owned)bind();
+                Key now=current();
+                if(now==null){
+                    key=null;state=null;preparing=false;removeTranscript();
+                    button.setText(originalLabel);tips.setText("本地中文转写 · 等待有效录音");return;
+                }
+                if(!now.same(key)){key=now;state=null;preparing=false;removeTranscript();}
+                if(reading)return;
+                reading=true;final Key snapshot=now;
+                Thread worker=new Thread(()->{
+                    State loaded=null;
+                    try{loaded=read(snapshot);}
+                    catch(Exception ignored){}
+                    final State answer=loaded;
+                    handler.post(()->{
+                        reading=false;
+                        if(closed||!live())return;
+                        try{
+                            if(!snapshot.same(current())||!snapshot.same(key))return;
+                            state=answer;
+                            if(answer!=null&&!"idle".equals(answer.phase))preparing=false;
+                            if(preparing&&SystemClock.elapsedRealtime()-submittedAt>120000L)preparing=false;
+                            if(canOwn()){render();marker("ready-v151-ui.txt","session_id="+snapshot.id+" pid="+android.os.Process.myPid());}
+                        }catch(Throwable ignored){}
+                    });
+                },"SogouDetailRead");worker.setPriority(Thread.MIN_PRIORITY);worker.start();
+            }catch(Throwable ignored){removeTranscript();}
+        }
+        State read(Key k)throws Exception{
+            HistoryImport.Entry entry=null;
+            for(HistoryImport.Entry e:HistoryImport.catalog(a.getApplicationContext()))if(k.matches(e)){entry=e;break;}
+            if(entry==null)return new State(null,"blocked","未找到对应的本地录音","",0);
+            File q=new File(a.getFilesDir(),"sogoupromise-asr-poc/queue-v11");
+            File j=HistoryImport.associated(q,entry);
+            if(j==null){
+                JSONObject last=HistoryImport.readJson(new File(q,"history-v15-last-submit.json"));
+                if(last!=null&&last.optJSONArray("records")!=null){
+                    JSONArray rows=last.getJSONArray("records");
+                    for(int i=0;i<rows.length();i++){JSONObject x=rows.getJSONObject(i);if(!entry.id.equals(x.optString("session_id")))continue;
+                        if("error".equals(x.optString("status")))return new State(entry,"idle","准备失败 · 可重试","",0);
+                        if("duplicate_audio".equals(x.optString("status")))return new State(entry,"idle","已有相同音频任务","",0);
+                    }
+                }
+                return new State(entry,"idle","本地离线转写","",0);
+            }
+            JSONObject r=HistoryImport.readJson(new File(j,"result.json"));
+            if(r!=null){
+                if("all_segments_confirmed".equals(r.optString("status")))
+                    return new State(entry,"done","本地离线转写完成",r.optString("transcript"),100);
+                return new State(entry,"failed","转写未完成 · 保留检查点","",0);
+            }
+            JSONObject p=HistoryImport.readJson(new File(j,"progress.json"));
+            if(p==null)return new State(entry,"pending","等待转写","",0);
+            long total=p.optLong("audio_ms"),done=p.optLong("confirmed_audio_ms");
+            int pct=total>0?(int)Math.max(0,Math.min(100,done*100/total)):0;
+            String phase=p.optString("status");
+            String info="running".equals(phase)?"正在转写": "waiting_for_idle".equals(phase)?"录音优先 · 暂停":
+                ("power_deferred".equals(phase)||"power_unavailable".equals(phase))?"电源保护 · 暂停":"等待恢复";
+            return new State(entry,"pending",info,"",pct);
+        }
+        void click(){
+            try{
+                Key now=current();
+                if(!canOwn()||now==null||state==null||!now.same(key)||!now.matches(state.entry)){
+                    toast("当前录音尚未准备好，请稍后再试");return;
+                }
+                if("done".equals(state.phase)){showTranscript();return;}
+                if(!"idle".equals(state.phase)||preparing){toast(state.info);return;}
+                if(!submit.run(a,state.entry)){toast("任务正在运行或电源保护中，请稍后再试");return;}
+                preparing=true;submittedAt=SystemClock.elapsedRealtime();render();marker("ready-v151-click.txt","session_id="+now.id+" pid="+android.os.Process.myPid());
+                log("v0.15.1 native detail accepted explicit request");
+            }catch(Throwable e){toast("无法安全提交，请重新打开详情");}
+        }
+        void toast(String t){Toast.makeText(a,t,Toast.LENGTH_SHORT).show();}
+        void render(){
+            if(closed||!owned||!canOwn())return;
+            if(state==null){button.setText(originalLabel);tips.setText("正在读取录音");return;}
+            String phase=state.phase;
+            if(preparing){button.setText("准备中");tips.setText("正在准备本地转写");progress.setProgress(0);return;}
+            tips.setText(state.info+("pending".equals(phase)?" "+state.percent+"%":""));
+            progress.setProgress(state.percent);
+            button.setText("done".equals(phase)?"查看文字":"pending".equals(phase)?"转写中":"failed".equals(phase)?"未完成":originalLabel);
+            if("done".equals(phase))showTranscript();else removeTranscript();
+        }
+        void showTranscript(){
+            try{
+                // Never cover existing OEM sentences/paragraphs or the outline tab.
+                Object type=currentListType.get(fragment);
+                if(type!=null&&!"FullText".equals(str(type))){removeTranscript();return;}
+                Object sentences=sentenceList.get(fragment),paragraphs=fullTextParagraphs.get(fragment);
+                if((sentences!=null&&!empty(sentences))||(paragraphs!=null&&!empty(paragraphs))){
+                    removeTranscript();return;
+                }
+                if(state==null||!"done".equals(state.phase))return;
+                String content=state.transcript.isEmpty()?"未识别到文字":state.transcript;
+                if(transcriptView==null){
+                    Class<?> lpType=list.getLayoutParams().getClass();
+                    ViewGroup.LayoutParams lp=(ViewGroup.LayoutParams)lpType.getConstructor(int.class,int.class).newInstance(-1,0);
+                    lpType.getField("topToBottom").setInt(lp,TOP);lpType.getField("bottomToTop").setInt(lp,BOTTOM);
+                    lpType.getField("startToStart").setInt(lp,0);lpType.getField("endToEnd").setInt(lp,0);
+                    transcriptView=new ScrollView(a);transcriptView.setFillViewport(true);
+                    transcriptView.setBackgroundColor(0xff151515);
+                    transcriptText=new TextView(a);transcriptText.setTextColor(0xffe5e5e5);transcriptText.setTextSize(14);
+                    int pad=(int)(12*a.getResources().getDisplayMetrics().density+0.5f);
+                    transcriptText.setPadding(pad,pad,pad,pad);transcriptText.setLineSpacing(0,1.25f);
+                    transcriptView.addView(transcriptText,new ScrollView.LayoutParams(-1,-2));
+                    root.addView(transcriptView,lp);transcriptText.setText(content);
+                    marker("ready-v151-transcript.txt","session_id="+key.id+" pid="+android.os.Process.myPid());
+                }else if(!content.contentEquals(transcriptText.getText()))transcriptText.setText(content);
+            }catch(Throwable e){removeTranscript();log("v0.15.1 transcript region refused: "+e.getClass().getSimpleName());}
+        }
+        void removeTranscript(){if(transcriptView!=null){root.removeView(transcriptView);transcriptView=null;transcriptText=null;}}
+        void marker(String name,String value){
+            // Tiny diagnostic only; no text or recording content in marker.
+            File file=new File(a.getFilesDir(),"sogoupromise-asr-poc/"+name);
+            try{if(file.isFile()&&name.equals("ready-v151-ui.txt"))return;
+                try(FileOutputStream out=new FileOutputStream(file)){out.write((value+"\n").getBytes("UTF-8"));}}
+            catch(IOException ignored){}
+        }
+    }
+}
