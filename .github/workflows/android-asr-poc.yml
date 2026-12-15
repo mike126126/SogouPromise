@@ -78,7 +78,7 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="17" android:versionName="0.16-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="18" android:versionName="0.17-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
@@ -143,11 +143,12 @@ jobs:
           bash -n "$W/module/customize.sh"
           bash -n "$W/module/uninstall.sh"
           (cd "$W/module" && zip -qr "$OUT/SogouPromise-Agent-Magisk.zip" .)
-          cp "$SRC/install-agent-test.sh" "$OUT/"
-          bash -n "$OUT/install-agent-test.sh"
-          (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt install-and-test.sh SogouPromise-Agent-Magisk.zip install-agent-test.sh > SHA256SUMS)
+          cp "$SRC/install-auto-test.sh" "$OUT/"
+          rm -f "$OUT/install-and-test.sh"
+          bash -n "$OUT/install-auto-test.sh"
+          (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt SogouPromise-Agent-Magisk.zip install-auto-test.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-Agent-v0.16
+          name: SogouPromise-Agent-v0.17
           path: asr-output/
           retention-days: 7
