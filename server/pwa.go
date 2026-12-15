@@ -55,15 +55,15 @@ func(p *pwaFixture)ServeHTTP(w http.ResponseWriter,r *http.Request){
  default:http.NotFound(w,r)
  }
 }
-type deviceView struct{ID string `json:"device_id"`; Created int64 `json:"created"`; Revoked int64 `json:"revoked"`; Assets int `json:"verified_assets"`}
+type deviceView struct{ID string `json:"device_id"`; Created int64 `json:"created"`; Revoked int64 `json:"revoked"`; Assets int `json:"verified_assets"`; Model string `json:"model"`}
 func(p *pwaFixture)devices(w http.ResponseWriter,r *http.Request){
  if r.Method!="GET"{http.Error(w,"method rejected",405);return}
  a:=p.fixture.a;a.s.mu.Lock();defer a.s.mu.Unlock()
  if !a.adminOK(r,false){http.Error(w,"login required",401);return}
- rows,e:=a.s.db.Query("SELECT d.id,d.created,d.revoked,(SELECT count(*) FROM uploads u WHERE u.device_id=d.id AND u.receipt<>'') FROM devices d WHERE d.id<>'00000000000000000000000000000000' ORDER BY d.created DESC,d.id")
+ rows,e:=a.s.db.Query("SELECT d.id,d.created,d.revoked,(SELECT count(*) FROM uploads u WHERE u.device_id=d.id AND u.receipt<>'') ,COALESCE((SELECT model FROM device_models m WHERE m.device_id=d.id),'E1') FROM devices d WHERE d.id<>'00000000000000000000000000000000' ORDER BY d.created DESC,d.id")
  if e!=nil{http.Error(w,"database unavailable",500);return};defer rows.Close()
  out:=[]deviceView{}
- for rows.Next(){var d deviceView;if e=rows.Scan(&d.ID,&d.Created,&d.Revoked,&d.Assets);e!=nil{http.Error(w,"database unavailable",500);return};out=append(out,d)}
+ for rows.Next(){var d deviceView;if e=rows.Scan(&d.ID,&d.Created,&d.Revoked,&d.Assets,&d.Model);e!=nil{http.Error(w,"database unavailable",500);return};out=append(out,d)}
  if rows.Err()!=nil{http.Error(w,"database unavailable",500);return}
  writeJSON(w,out)
 }
