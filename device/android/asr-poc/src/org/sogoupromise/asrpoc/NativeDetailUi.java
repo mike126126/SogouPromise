@@ -117,7 +117,7 @@ final class NativeDetailUi {
         }
         boolean canOwn(){
             return bar.getVisibility()==View.VISIBLE&&button.getVisibility()==View.VISIBLE&&
-                (originalLabel.contentEquals(button.getText())||(owned&&Arrays.asList("查看文字","转写中","未完成","准备中").contains(button.getText().toString())));
+                (originalLabel.contentEquals(button.getText())||(owned&&Arrays.asList("查看文字","转写中","未完成","准备中","等待云端").contains(button.getText().toString())));
         }
         void rebind(){
             if(closed)return;
@@ -167,6 +167,17 @@ final class NativeDetailUi {
             File q=new File(a.getFilesDir(),"sogoupromise-asr-poc/queue-v11");
             File j=HistoryImport.associated(q,entry);
             if(j==null){
+                JSONObject agent;
+                try{agent=AgentProbe.request(new JSONObject().put("op","status"));}
+                catch(Exception e){return new State(entry,"blocked","后台服务暂不可用","",0);}
+                JSONObject task=AutoDispatch.find(agent,entry);
+                if(task!=null){
+                    String phase=task.optString("state");
+                    if("waiting_cloud".equals(phase))return new State(entry,"cloud_wait","等待云端服务接入","",0);
+                    if("pending_local".equals(phase))return new State(entry,"pending","已加入本地转写队列","",0);
+                    if("duplicate_audio".equals(phase))return new State(entry,"failed","已有相同音频任务","",0);
+                    return new State(entry,"failed","任务结果暂不可用","",0);
+                }
                 JSONObject last=HistoryImport.readJson(new File(q,"history-v15-last-submit.json"));
                 if(last!=null&&last.optJSONArray("records")!=null){
                     JSONArray rows=last.getJSONArray("records");
@@ -175,7 +186,7 @@ final class NativeDetailUi {
                         if("duplicate_audio".equals(x.optString("status")))return new State(entry,"idle","已有相同音频任务","",0);
                     }
                 }
-                return new State(entry,"idle","本地离线转写","",0);
+                return new State(entry,"idle","cloud".equals(agent.getJSONObject("config").optString("engine"))?"云端转写":"本地离线转写","",0);
             }
             JSONObject r=HistoryImport.readJson(new File(j,"result.json"));
             if(r!=null){
@@ -199,6 +210,7 @@ final class NativeDetailUi {
                     toast("当前录音尚未准备好，请稍后再试");return;
                 }
                 if("done".equals(state.phase)){showTranscript();return;}
+                if("pending".equals(state.phase)){AutoDispatch.schedule(1000);toast(state.info);return;}
                 if(!"idle".equals(state.phase)||preparing){toast(state.info);return;}
                 if(!submit.run(a,state.entry)){toast("任务正在运行或电源保护中，请稍后再试");return;}
                 preparing=true;submittedAt=SystemClock.elapsedRealtime();render();marker("ready-v151-click.txt","session_id="+now.id+" pid="+android.os.Process.myPid());
@@ -210,10 +222,10 @@ final class NativeDetailUi {
             if(closed||!owned||!canOwn())return;
             if(state==null){button.setText(originalLabel);tips.setText("正在读取录音");return;}
             String phase=state.phase;
-            if(preparing){button.setText("准备中");tips.setText("正在准备本地转写");progress.setProgress(0);return;}
+            if(preparing){button.setText("准备中");tips.setText("正在提交转写任务");progress.setProgress(0);return;}
             tips.setText(state.info+("pending".equals(phase)?" "+state.percent+"%":""));
             progress.setProgress(state.percent);
-            button.setText("done".equals(phase)?"查看文字":"pending".equals(phase)?"转写中":"failed".equals(phase)?"未完成":originalLabel);
+            button.setText("done".equals(phase)?"查看文字":"pending".equals(phase)?"转写中":"cloud_wait".equals(phase)?"等待云端":"failed".equals(phase)?"未完成":originalLabel);
             if("done".equals(phase))showTranscript();else removeTranscript();
         }
         void showTranscript(){
