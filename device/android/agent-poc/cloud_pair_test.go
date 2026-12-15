@@ -53,6 +53,10 @@ func TestE1P2PairingProtocol(t *testing.T){
    var p map[string]string
    if json.NewDecoder(r.Body).Decode(&p)!=nil||p["device_id"]!=start.Device||!bound||revoked||digest([]byte(strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer ")))!=tokenHash{http.Error(w,"unauthorized",401);return}
    if r.URL.Path=="/v2/device/unbind"{revoked=true;write(deviceReply{Revoked:true})}else{write(deviceReply{Device:p["device_id"],Bound:true})}
+  case "/v2/device/identity":
+   var p map[string]string
+   if json.NewDecoder(r.Body).Decode(&p)!=nil||p["device_id"]!=start.Device||p["model"]!="E2"||!bound||revoked||digest([]byte(strings.TrimPrefix(r.Header.Get("Authorization"),"Bearer ")))!=tokenHash{http.Error(w,"unauthorized",401);return}
+   write(p)
   case "/v2/pair/cancel":write(map[string]bool{"cancelled":true})
   default:t.Error("unexpected endpoint "+r.URL.Path);http.Error(w,"unexpected",404)
   }
@@ -85,11 +89,12 @@ func TestE1P2PairingProtocol(t *testing.T){
  if _,e=saved.command(request{Op:"pair_unbind"},1000);e==nil{t.Fatal("unconfirmed unbind")}
  if _,e=saved.command(request{Op:"pair_unbind",Confirm:true},1000);e!=nil{t.Fatal(e)}
  v=waitPair(t,saved,"unbound");if v.Bound{t.Fatal("unbind failed")}
- mu.Lock();defer mu.Unlock();if !revoked||counts["/v1/devices/enroll"]!=1{t.Fatal("unexpected enrollment or revocation")}
+ mu.Lock();defer mu.Unlock();if !revoked||counts["/v1/devices/enroll"]!=1||counts["/v2/device/identity"]<2{t.Fatal("unexpected enrollment or revocation")}
 }
 func TestPendingBindingRecovery(t *testing.T){
  dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  server:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if r.URL.Path=="/v2/device/identity"{http.NotFound(w,r);return}
   if r.URL.Path!="/v2/device/status"{t.Error("unexpected retry of expired enrollment");http.Error(w,"bad",400);return}
   var req map[string]string;_ =json.NewDecoder(r.Body).Decode(&req)
   _=json.NewEncoder(w).Encode(deviceReply{Device:req["device_id"],Bound:true})
