@@ -73,8 +73,11 @@ func verifySpoolFile(path string,size int64,sha string)bool{
 }
 func spoolConnection(c *net.UnixConn,dir,root string){
  defer c.Close()
- c.SetDeadline(time.Now().Add(5*time.Second))
  uid,e:=peer(c);if e!=nil||uid!=1000{return}
+ receiveSpool(c,dir,root)
+}
+func receiveSpool(c *net.UnixConn,dir,root string){
+ c.SetDeadline(time.Now().Add(5*time.Second))
  respond:=func(v spoolAck){_ =c.SetWriteDeadline(time.Now().Add(3*time.Second));_ =json.NewEncoder(c).Encode(v)}
  fail:=func(msg string){respond(spoolAck{Error:msg})}
  r:=bufio.NewReaderSize(c,maxFrame)
