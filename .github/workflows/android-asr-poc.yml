@@ -59,6 +59,7 @@ jobs:
           public abstract class XC_MethodHook {
               public static class MethodHookParam { public Object thisObject; public Object[] args; }
               public class Unhook {}
+              protected void beforeHookedMethod(MethodHookParam p) throws Throwable {}
               protected void afterHookedMethod(MethodHookParam p) throws Throwable {}
           }
           EOF
@@ -77,7 +78,7 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="15" android:versionName="0.15-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="16" android:versionName="0.15.1-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
@@ -119,6 +120,6 @@ jobs:
           (cd "$GITHUB_WORKSPACE/asr-output" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt install-and-test.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-ASR-Probe-v0.15
+          name: SogouPromise-ASR-Probe-v0.15.1
           path: asr-output/
           retention-days: 7
