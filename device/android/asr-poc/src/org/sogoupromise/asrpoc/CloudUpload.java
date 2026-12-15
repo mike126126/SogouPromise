@@ -13,7 +13,7 @@ import java.util.regex.*;
  * recording/power permit throughout the network operation. */
 final class CloudUpload {
     private static final Pattern DATE=Pattern.compile("/(\\d{4}\\.\\d{2})/(\\d{2}\\.\\d{2})/(\\d{8})_(\\d{6})_[^/]+\\.[wW][aA][vV]$");
-    static boolean attempt(Context app,RecordingGuard guard)throws Exception{
+    static boolean attempt(Context app,AutoDispatch.Guard guard)throws Exception{
         File dir=AutoDispatch.privateDir(app);
         if(!new File(dir,"sync-v192-enabled").isFile())return false;
         JSONObject state=AgentProbe.request(new JSONObject().put("op","sync_status")).getJSONObject("sync");
