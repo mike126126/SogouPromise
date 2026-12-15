@@ -18,7 +18,7 @@ final class BlockDiagnostics {
     static void install(ClassLoader cl)throws Exception{
         Class<?> monitor=Class.forName("com.sogou.iot.arch.anr.TrBlockMonitor",false,cl);
         Class<?> block=Class.forName("com.sogou.iot.arch.anr.BlockInfo",false,cl);
-        Method duration=block.getMethod("getBlockTime"),type=block.getMethod("getType"),watcher=block.getMethod("getWatcherType");
+        Method duration=block.getMethod("getBlockTime"),type=block.getMethod("getType"),watcher=block.getMethod("getWatcherType"),info=block.getMethod("getInfo");
         Method event=monitor.getDeclaredMethod("anrHapped",block);
         XposedBridge.hookMethod(event,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p){
@@ -34,6 +34,7 @@ final class BlockDiagnostics {
                     Thread main=Looper.getMainLooper().getThread();
                     StackTraceElement[] trace=main.getStackTrace();
                     long wall=System.currentTimeMillis();
+                    String original=String.valueOf(info.invoke(b));
                     Thread t=new Thread(()->{
                         try{
                             JSONObject report=new JSONObject().put("pid",android.os.Process.myPid()).put("wall_ms",wall)
@@ -41,6 +42,15 @@ final class BlockDiagnostics {
                             JSONArray frames=new JSONArray();
                             for(int i=0;i<Math.min(80,trace.length);i++)frames.put(trace[i].toString());
                             report.put("main_stack_at_event",frames);
+                            // Only retain source-code-like stack lines, never arbitrary
+                            // OEM diagnostic messages that could contain private data.
+                            JSONArray sampled=new JSONArray();
+                            for(String line:original.substring(0,Math.min(16000,original.length())).split("\\n")){
+                                String l=line.trim();
+                                if(sampled.length()>=80)break;
+                                if(l.length()<=300&&l.matches("(at )?[A-Za-z0-9_.$<>]+\\([^()]{0,120}\\)"))sampled.put(l);
+                            }
+                            report.put("oem_stack_lines",sampled);
                             // Eight bounded slots; no recordings, transcript, URLs or credentials.
                             File slot=new File(dir,"block-v183-"+(wall/10000%8)+".json");
                             android.util.AtomicFile f=new android.util.AtomicFile(slot);FileOutputStream out=f.startWrite();
