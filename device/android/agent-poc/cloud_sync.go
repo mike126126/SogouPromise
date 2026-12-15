@@ -58,7 +58,9 @@ type syncTranscript struct {
 type syncTransport struct{ client *http.Client; binding cloudDisk }
 func newSyncTransport(client *http.Client,binding cloudDisk)(*syncTransport,error){
  if client==nil||!cloudValid(binding)||binding.Token==""||binding.Pending!=nil{return nil,errors.New("confirmed binding required")}
- return &syncTransport{client,binding},nil
+ c:=*client
+ c.CheckRedirect=func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}
+ return &syncTransport{&c,binding},nil
 }
 func(t *syncTransport) call(ctx context.Context,path string,data []byte,headers map[string]string,out any)error{
  req,e:=http.NewRequestWithContext(ctx,"POST",t.binding.Origin+path,bytes.NewReader(data));if e!=nil{return e}
@@ -138,6 +140,7 @@ func(t *syncTransport) submitLocal(ctx context.Context,m syncRegistration,receip
  v:=syncTranscript{m.Device,m.Record,m.SHA,text,parts}
  var ack map[string]string
  if e:=t.json(ctx,"/v3/android/transcript",v,&ack,map[string]string{"X-E1-Device":m.Device});e!=nil{return e}
- if ack["record_id"]!=m.Record||!validHex(ack["transcript_sha256"],32){return errors.New("transcript receipt mismatch")}
+ raw,e:=json.Marshal(v);if e!=nil{return e}
+ if ack["record_id"]!=m.Record||ack["transcript_sha256"]!=digest(raw){return errors.New("transcript receipt mismatch")}
  return nil
 }
