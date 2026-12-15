@@ -33,41 +33,102 @@ public final class Probe implements IXposedHookLoadPackage {
             finally{
                 RUNNING.set(false);
                 if(powerDeferred&&PowerPolicy.allowed()&&!unsafeEngine)startQueue(cl,app,queue);
+                AutoDispatch.idle();
             }
         },"SogouASRQueue");
         worker.setPriority(Thread.MIN_PRIORITY);worker.start();
     }
 
     private static boolean startSelected(ClassLoader cl,Activity activity,HistoryImport.Entry entry){
-        android.content.Context app=activity.getApplicationContext();
+        return startAgentWork(cl,activity.getApplicationContext(),entry);
+    }
+    private static RecordingGuard guardFor(android.content.Context app)throws Exception{
+        RecordingGuard g=new RecordingGuard((android.media.AudioManager)app.getSystemService(android.content.Context.AUDIO_SERVICE),app.getPackageName());
+        g.discover();g.check();return g;
+    }
+    private static boolean startAgentWork(ClassLoader cl,android.content.Context app,HistoryImport.Entry selected){
         File queue=new File(app.getFilesDir(),"sogoupromise-asr-poc/queue-v11");
         if(unsafeEngine||!queue.isDirectory()||!PowerPolicy.allowed()||!RUNNING.compareAndSet(false,true))return false;
         powerDeferred=false;
         Thread worker=new Thread(()->{
             try{
-                RecordingGuard guard=new RecordingGuard((android.media.AudioManager)app.getSystemService(android.content.Context.AUDIO_SERVICE),app.getPackageName());
-                PowerPolicy.Lease power=new PowerPolicy.Lease(app);
-                try{
-                    HistoryImport.submit(app,queue,java.util.Collections.singletonList(entry.id),entry,()->{
-                        if(guard.paths.isEmpty())guard.discover();guard.check();power.check();
-                    });
-                }finally{
-                    if(!power.release()){unsafeEngine=true;throw new IOException("Import wake lock release failed");}
+                java.util.LinkedHashMap<String,HistoryImport.Entry> work=new java.util.LinkedHashMap<>();
+                if(selected!=null){
+                    AutoDispatch.offer(selected);work.put(selected.id,selected);
                 }
-                runQueue(cl,app,queue);
+                RecordingGuard guard=guardFor(app);
+                if(selected==null){
+                    JSONObject state=AgentProbe.request(new JSONObject().put("op","status"));
+                    // Reconcile durable pending manual and automatic jobs, even after OEM restart.
+                    for(HistoryImport.Entry e:HistoryImport.catalog(app)){
+                        try{
+                            JSONObject t=AutoDispatch.find(state,e);
+                            if(t!=null&&"pending_local".equals(t.optString("state")))work.put(e.id,e);
+                        }catch(Exception conflict){diagnostic("Agent task identity conflict; not scheduled");}
+                    }
+                    for(HistoryImport.Entry e:AutoDispatch.candidates(app,guard::check)){
+                        try{
+                            JSONObject t=AutoDispatch.find(state,e);
+                            if(t==null){guard.check();t=AutoDispatch.offer(e);}
+                            if("pending_local".equals(t.optString("state")))work.put(e.id,e);
+                        }catch(Exception conflict){diagnostic("Auto offer rejected: "+conflict.getMessage());AutoDispatch.report(app,"offer_error",work.size());}
+                    }
+                }
+                int count=0;boolean retry=false;
+                for(HistoryImport.Entry e:work.values()){
+                    if(unsafeEngine)break;
+                    if(count++>=5){AutoDispatch.schedule(6000);break;}
+                    JSONObject t=AutoDispatch.find(AgentProbe.request(new JSONObject().put("op","status")),e);
+                    if(t==null||!"pending_local".equals(t.optString("state")))continue;
+                    File job=HistoryImport.associated(queue,e);
+                    if(job==null){
+                        guard.check();
+                        PowerPolicy.Lease power=new PowerPolicy.Lease(app);
+                        try{
+                            HistoryImport.submit(app,queue,java.util.Collections.singletonList(e.id),e,()->{guard.check();power.check();});
+                        }finally{
+                            if(!power.release()){unsafeEngine=true;throw new IOException("Import wake lock release failed");}
+                        }
+                        job=HistoryImport.associated(queue,e);
+                        if(job==null){
+                            JSONObject report=HistoryImport.readJson(new File(queue,"history-v15-last-submit.json"));
+                            JSONArray rows=report==null?null:report.optJSONArray("records");
+                            boolean duplicate=false;
+                            if(rows!=null)for(int i=0;i<rows.length();i++){
+                                JSONObject row=rows.getJSONObject(i);
+                                if(e.id.equals(row.optString("session_id"))&&"duplicate_audio".equals(row.optString("status")))duplicate=true;
+                            }
+                            if(duplicate)AutoDispatch.result(e,"duplicate_audio");
+                            else {retry=true;diagnostic("Recording import deferred; durable agent offer retained");}
+                            continue;
+                        }
+                    }
+                    JSONObject result=HistoryImport.readJson(new File(job,"result.json"));
+                    if(result==null){
+                        guard.check();runQueue(cl,app,queue);
+                        job=HistoryImport.associated(queue,e);
+                        result=job==null?null:HistoryImport.readJson(new File(job,"result.json"));
+                    }
+                    if(result!=null){
+                        String phase="all_segments_confirmed".equals(result.optString("status"))?"local_done":"local_failed";
+                        AutoDispatch.result(e,phase);
+                    }else {retry=true;if(powerDeferred||unsafeEngine)break;}
+                }
+                if(retry&&!unsafeEngine)AutoDispatch.retry();
             }catch(Throwable e){
-                diagnostic("Selected history import failed: "+e);
-                try{writeAtomic(new File(queue,"history-v15-last-submit.json"),new JSONObject().put("error",e.toString()));}catch(Exception ignored){}
+                diagnostic("Agent dispatch deferred: "+e);
+                if(!unsafeEngine)AutoDispatch.retry();
             }finally{
                 RUNNING.set(false);
                 if(powerDeferred&&PowerPolicy.allowed()&&!unsafeEngine)startQueue(cl,app,queue);
+                AutoDispatch.idle();
             }
-        },"SogouHistorySubmit");
+        },"SogouAgentDispatch");
         worker.setPriority(Thread.MIN_PRIORITY);worker.start();return true;
     }
 
     public Probe() {
-        diagnostic("v0.16 entry constructed");
+        diagnostic("v0.17 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -103,9 +164,9 @@ public final class Probe implements IXposedHookLoadPackage {
                         OemRecordingState.attach(a);
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v16.txt");
+                        File marker = new File(dir, "ready-v17.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.16 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.17 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File queue=new File(dir,"queue-v11");
@@ -113,7 +174,10 @@ public final class Probe implements IXposedHookLoadPackage {
                         AgentProbe.start(appContext);
                         PowerPolicy.install(appContext,()->{
                             if(powerDeferred&&queue.isDirectory())startQueue(p.classLoader,appContext,queue);
+                            AutoDispatch.schedule(6000);
                         });
+                        if("com.sogou.iot.dolphin.launcher".equals(a.getPackageName()))
+                            AutoDispatch.attach(a,()->startAgentWork(p.classLoader,appContext,null));
                         if(unsafeEngine||RUNNING.get())return;
                         if(StateProbe.startIfRequested(a,dir))return;
                         if(queue.isDirectory()){
