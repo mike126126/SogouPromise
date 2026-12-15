@@ -12,7 +12,7 @@ import java.lang.reflect.*;
 import java.util.*;
 
 final class HistoryUi {
-    interface Submit {boolean run(List<String> ids);}
+    interface Submit {boolean run(Activity a,List<String> ids);}
     private static final String ENTRY="搜狗之约·离线转写";
     static void install(ClassLoader cl,Submit submit)throws Exception{
         Class<?> c=Class.forName("com.sogou.iot.b1pro.launcher.ui.record.RecordListFragment",false,cl);
@@ -50,6 +50,8 @@ final class HistoryUi {
                         root.removeView(button);throw e;
                     }
                     android.util.Log.i("SogouASRProbe","v0.15 record list entry attached");
+                    File marker=new File(a.getFilesDir(),"sogoupromise-asr-poc/ready-v15-ui.txt");
+                    try(FileOutputStream out=new FileOutputStream(marker)){out.write(("v0.15 ui pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));}
                     XposedBridge.class.getMethod("log",String.class).invoke(null,"SogouASRProbe v0.15 record list entry attached");
                 }catch(Throwable e){android.util.Log.w("SogouASRProbe","History UI attachment failed",e);}
             }
@@ -83,13 +85,15 @@ final class HistoryUi {
         final File root=queue(a);
         new Thread(()->{
             try{
+                JSONObject last=HistoryImport.readJson(new File(root,"history-v15-last-submit.json"));
+                Map<String,String> failures=new HashMap<>();
+                if(last!=null&&last.optJSONArray("records")!=null){JSONArray rr=last.getJSONArray("records");for(int i=0;i<rr.length();i++){JSONObject x=rr.getJSONObject(i);String state=x.optString("status");if("error".equals(state)||"duplicate_audio".equals(state))failures.put(x.optString("session_id"),"error".equals(state)?"准备失败，可重试":"已有相同音频");}}
                 List<Item> items=new ArrayList<>();
                 for(HistoryImport.Entry e:HistoryImport.catalog(a.getApplicationContext())){
                     File j=HistoryImport.associated(root,e);
                     if(batch&&j!=null)continue;
-                    items.add(new Item(e,j,status(j),j==null));
+                    items.add(new Item(e,j,j==null&&failures.containsKey(e.id)?failures.get(e.id):status(j),j==null));
                 }
-                JSONObject last=HistoryImport.readJson(new File(root,"history-v15-last-submit.json"));
                 a.runOnUiThread(()->{if(live(a))show(a,submit,batch,items,last);});
             }catch(Exception e){a.runOnUiThread(()->message(a,"读取失败",e.toString()));}
         },"SogouHistoryCatalog").start();
@@ -138,7 +142,7 @@ final class HistoryUi {
     }
     private static void request(Activity a,Submit submit,List<String> ids){
         if(ids.isEmpty()||ids.size()>5){message(a,"请选择","每次提交1至5条录音。");return;}
-        if(!submit.run(ids)){message(a,"暂不可提交","有转写任务正在运行，或录音保护未解除。请稍后再试。");return;}
+        if(!submit.run(a,ids)){message(a,"暂不可提交","有转写任务正在运行，或录音保护未解除。请稍后再试。");return;}
         Toast.makeText(a,"已开始准备离线转写，请稍后刷新列表",Toast.LENGTH_LONG).show();
         open(a,submit,false);
     }
