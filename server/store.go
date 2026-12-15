@@ -23,7 +23,7 @@ type store struct{
  storage *storagePolicy
  editSlots chan struct{}
 }
-const databaseSchemaVersion = 12
+const databaseSchemaVersion = 13
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS admin (
  id INTEGER PRIMARY KEY CHECK(id=1), username TEXT NOT NULL,
