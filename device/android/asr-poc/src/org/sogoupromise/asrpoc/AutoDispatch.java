@@ -43,6 +43,7 @@ final class AutoDispatch {
                     if("toString".equals(m.getName()))return "SogouPromiseSavedObserver";
                     if("onChanged".equals(m.getName())&&args!=null&&args.length==1&&args[0] instanceof Integer){
                         int value=(Integer)args[0];
+                        LiveCaption.recordState(value);
                         if(value==2&&(previous==1||previous==3))transitions++;
                         if(value==2)schedule(6000);
                         previous=value;
