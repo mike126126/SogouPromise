@@ -1,0 +1,207 @@
+// Android system-level agent foundation. No recording or network access in v0.16.
+package main
+
+import (
+ "bufio"
+ "encoding/json"
+ "errors"
+ "fmt"
+ "io"
+ "log"
+ "net"
+ "os"
+ "os/exec"
+ "os/signal"
+ "path/filepath"
+ "strconv"
+ "strings"
+ "syscall"
+ "time"
+)
+
+const version = "0.16-poc"
+const socket = "@org.sogoupromise.agent.v16"
+const stateDir = "/data/local/sogoupromise-agent-v16"
+const workerUID = 65534
+const maxFrame = 4096
+
+type config struct {
+ Schema int `json:"schema"`
+ Revision uint64 `json:"revision"`
+ Engine string `json:"engine"`
+}
+type task struct {
+ ID string `json:"id"`
+ State string `json:"state"`
+}
+type state struct {
+ Config config `json:"config"`
+ Tasks []task `json:"tasks"`
+}
+type request struct {
+ Op string `json:"op"`
+ ID string `json:"id,omitempty"`
+ Engine string `json:"engine,omitempty"`
+ Revision uint64 `json:"revision,omitempty"`
+}
+type response struct {
+ OK bool `json:"ok"`
+ Error string `json:"error,omitempty"`
+ Version string `json:"version,omitempty"`
+ PID int `json:"pid,omitempty"`
+ UID int `json:"uid"`
+ Config *config `json:"config,omitempty"`
+ Tasks []task `json:"tasks,omitempty"`
+}
+func validID(s string) bool {
+ if len(s)<1||len(s)>64{return false}
+ for _,r:=range s {if !(r>='a'&&r<='z'||r>='A'&&r<='Z'||r>='0'&&r<='9'||r=='-'||r=='_'){return false}}
+ return true
+}
+func validState(s state) bool {
+ if s.Config.Schema!=1||s.Config.Revision==0||(s.Config.Engine!="local"&&s.Config.Engine!="cloud")||len(s.Tasks)>128{return false}
+ seen:=map[string]bool{}
+ for _,t:=range s.Tasks{if !validID(t.ID)||t.State!="test_pending"||seen[t.ID]{return false};seen[t.ID]=true}
+ return true
+}
+func persist(dir string,s state) error {
+ if !validState(s){return errors.New("invalid state")}
+ f,e:=os.CreateTemp(dir,".state-");if e!=nil{return e}
+ defer os.Remove(f.Name());defer f.Close()
+ if e=json.NewEncoder(f).Encode(s);e!=nil{return e}
+ if e=f.Sync();e!=nil{return e};if e=f.Close();e!=nil{return e}
+ if e=os.Rename(f.Name(),filepath.Join(dir,"state.json"));e!=nil{return e}
+ d,e:=os.Open(dir);if e!=nil{return e};defer d.Close();return d.Sync()
+}
+func load(dir string)(state,error){
+ s:=state{Config:config{Schema:1,Revision:1,Engine:"local"},Tasks:[]task{}}
+ f,e:=os.Open(filepath.Join(dir,"state.json"))
+ if os.IsNotExist(e){return s,persist(dir,s)}
+ if e!=nil{return s,e};defer f.Close()
+ dec:=json.NewDecoder(io.LimitReader(f,65537));dec.DisallowUnknownFields()
+ if e=dec.Decode(&s);e!=nil{return s,e}
+ if e=dec.Decode(new(interface{}));e!=io.EOF||!validState(s){return s,errors.New("invalid persisted state")}
+ return s,nil
+}
+func peer(c *net.UnixConn)(uint32,error){
+ raw,e:=c.SyscallConn();if e!=nil{return 0,e}
+ var cred *syscall.Ucred;var inner error
+ e=raw.Control(func(fd uintptr){cred,inner=syscall.GetsockoptUcred(int(fd),syscall.SOL_SOCKET,syscall.SO_PEERCRED)})
+ if e!=nil{return 0,e};if inner!=nil{return 0,inner};return cred.Uid,nil
+}
+func readFrame(r io.Reader,v interface{})error{
+ b,e:=bufio.NewReaderSize(r,maxFrame).ReadSlice('\n')
+ if e!=nil{return e};if len(b)>maxFrame{return errors.New("frame too large")}
+ dec:=json.NewDecoder(strings.NewReader(string(b)));dec.DisallowUnknownFields()
+ if e=dec.Decode(v);e!=nil{return e}
+ if e=dec.Decode(new(interface{}));e!=io.EOF{return errors.New("extra JSON")}
+ return nil
+}
+func handle(s *state,dir string,r request,uid uint32)response{
+ fail:=func(m string)response{return response{Error:m,UID:os.Getuid()}}
+ ok:=func()response{return response{OK:true,Version:version,PID:os.Getpid(),UID:os.Getuid(),Config:&s.Config,Tasks:s.Tasks}}
+ if uid!=0&&uid!=1000{return fail("unauthorized peer")}
+ switch r.Op{
+ case "status":return ok()
+ case "test_enqueue","test_remove","test_config":
+  // Only root diagnostics can mutate synthetic test data. No real ASR work.
+  if uid!=0{return fail("root diagnostics only")}
+ default:return fail("unsupported operation")
+ }
+ next:=*s;next.Tasks=append([]task{},s.Tasks...)
+ switch r.Op{
+ case "test_enqueue":
+  if !validID(r.ID){return fail("invalid ID")}
+  for _,t:=range next.Tasks{if t.ID==r.ID{return ok()}}
+  if len(next.Tasks)>=128{return fail("queue full")}
+  next.Tasks=append(next.Tasks,task{ID:r.ID,State:"test_pending"})
+ case "test_remove":
+  for i,t:=range next.Tasks{if t.ID==r.ID{next.Tasks=append(next.Tasks[:i],next.Tasks[i+1:]...);break}}
+ case "test_config":
+  if r.Revision!=next.Config.Revision{return fail("revision conflict")}
+  if r.Engine!="local"&&r.Engine!="cloud"{return fail("invalid engine")}
+  if next.Config.Engine==r.Engine{return ok()}
+  if next.Config.Revision==^uint64(0){return fail("revision exhausted")}
+  next.Config.Engine=r.Engine;next.Config.Revision++
+ }
+ if e:=persist(dir,next);e!=nil{
+  // Rename may already have succeeded; restart and reload before accepting more mutations.
+  log.Fatal("durability error: ",e)
+ }
+ *s=next;return ok()
+}
+func serve()error{
+ if os.Getuid()!=workerUID||os.Getgid()!=workerUID{return errors.New("worker must be unprivileged")}
+ s,e:=load(stateDir);if e!=nil{return e}
+ // Abstract Unix socket, no TCP listener. Verify client UID using SO_PEERCRED.
+ l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:socket,Net:"unix"});if e!=nil{return e};defer l.Close()
+ sig:=make(chan os.Signal,1);signal.Notify(sig,syscall.SIGTERM,syscall.SIGINT);defer signal.Stop(sig)
+ go func(){<-sig;l.Close()}()
+ for{
+  c,e:=l.AcceptUnix();if e!=nil{return e}
+  // Deliberately serial and deadline-bounded. No goroutine per request.
+  c.SetDeadline(time.Now().Add(2*time.Second))
+  uid,e:=peer(c);if e==nil&&(uid==0||uid==1000){
+   var r request
+   if e=readFrame(c,&r);e==nil{_ = json.NewEncoder(c).Encode(handle(&s,stateDir,r,uid))}
+  }
+  c.Close()
+ }
+}
+func supervise(module string)error{
+ if os.Getuid()!=0{return errors.New("supervisor must be root")}
+ if module!="/data/adb/modules/sogoupromise_agent_poc"{return errors.New("unexpected module location")}
+ if e:=os.Mkdir(stateDir,0700);e!=nil&&!os.IsExist(e){return e}
+ st,e:=os.Lstat(stateDir);if e!=nil||!st.IsDir()||st.Mode()&os.ModeSymlink!=0{return errors.New("unsafe state path")}
+ stat,ok:=st.Sys().(*syscall.Stat_t);if !ok||(stat.Uid!=0&&stat.Uid!=workerUID){return errors.New("unexpected state owner")}
+ if e=os.Chown(stateDir,workerUID,workerUID);e!=nil{return e};if e=os.Chmod(stateDir,0700);e!=nil{return e}
+ lock,e:=os.OpenFile(filepath.Join(module,"supervisor.lock"),os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW,0600);if e!=nil{return e};defer lock.Close()
+ if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{return errors.New("supervisor already running")}
+ sig:=make(chan os.Signal,1);signal.Notify(sig,syscall.SIGTERM,syscall.SIGINT);defer signal.Stop(sig)
+ delay:=time.Second;failures:=0
+ exe:=filepath.Join(module,"bin/sogoupromise-agent")
+ for {
+  for _,name:=range []string{"disable","remove"}{if _,e=os.Stat(filepath.Join(module,name));e==nil{return nil}else if !os.IsNotExist(e){return e}}
+  start:=time.Now()
+  cmd:=exec.Command(exe,"serve")
+  cmd.SysProcAttr=&syscall.SysProcAttr{Credential:&syscall.Credential{Uid:workerUID,Gid:workerUID},Pdeathsig:syscall.SIGTERM}
+  // Lower CPU scheduling priority without adjusting OEM oom scores.
+  if e=cmd.Start();e!=nil{return e}
+  done:=make(chan error,1);go func(){done<-cmd.Wait()}()
+  select{
+  case <-sig:
+   _=cmd.Process.Signal(syscall.SIGTERM)
+   select{case <-done:case <-time.After(3*time.Second):_=cmd.Process.Kill();<-done};return nil
+  case <-done:
+  }
+  if time.Since(start)>=60*time.Second{delay=time.Second;failures=0}else{failures++}
+  if failures>=8{return errors.New("crash-loop limit reached; inspect and reboot")}
+  select{case <-sig:return nil;case <-time.After(delay):}
+  if delay<30*time.Second{delay*=2;if delay>30*time.Second{delay=30*time.Second}}
+ }
+}
+func client(r request)error{
+ c,e:=net.DialTimeout("unix",socket,2*time.Second);if e!=nil{return e};defer c.Close()
+ c.SetDeadline(time.Now().Add(3*time.Second))
+ uid,e:=peer(c.(*net.UnixConn));if e!=nil||uid!=workerUID{return errors.New("unexpected agent peer")}
+ if e=json.NewEncoder(c).Encode(r);e!=nil{return e}
+ b,e:=io.ReadAll(io.LimitReader(c,65537));if e!=nil{return e}
+ if len(b)>65536{return errors.New("response too large")}
+ var v response;if e=json.Unmarshal(b,&v);e!=nil{return e}
+ fmt.Println(string(b));if !v.OK{return errors.New(v.Error)};return nil
+}
+func main(){
+ if len(os.Args)<2{log.Fatal("usage: serve|supervise|status|test_enqueue|test_remove|test_config")}
+ var e error
+ switch os.Args[1]{
+ case "serve":e=serve()
+ case "supervise":if len(os.Args)!=3{log.Fatal("module path required")};e=supervise(os.Args[2])
+ case "status":e=client(request{Op:"status"})
+ case "test_enqueue","test_remove":
+  if len(os.Args)!=3{log.Fatal("test ID required")};e=client(request{Op:os.Args[1],ID:os.Args[2]})
+ case "test_config":
+  if len(os.Args)!=4{log.Fatal("engine and revision required")};rev,err:=strconv.ParseUint(os.Args[3],10,64);if err!=nil{log.Fatal(err)};e=client(request{Op:"test_config",Engine:os.Args[2],Revision:rev})
+ default:e=errors.New("unknown command")
+ }
+ if e!=nil{log.Fatal(e)}
+}
