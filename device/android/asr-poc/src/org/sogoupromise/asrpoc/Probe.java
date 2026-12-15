@@ -67,7 +67,7 @@ public final class Probe implements IXposedHookLoadPackage {
     }
 
     public Probe() {
-        diagnostic("v0.15.1 entry constructed");
+        diagnostic("v0.16 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -103,13 +103,14 @@ public final class Probe implements IXposedHookLoadPackage {
                         OemRecordingState.attach(a);
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v151.txt");
+                        File marker = new File(dir, "ready-v16.txt");
                         try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.15.1 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                            stream.write(("v0.16 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
                         }
                         diagnostic("launcher resumed; ready marker written");
                         File queue=new File(dir,"queue-v11");
                         android.content.Context appContext=a.getApplicationContext();
+                        AgentProbe.start(appContext);
                         PowerPolicy.install(appContext,()->{
                             if(powerDeferred&&queue.isDirectory())startQueue(p.classLoader,appContext,queue);
                         });
