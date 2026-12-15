@@ -1,6 +1,6 @@
 id=sogoupromise_agent_poc
 name=SogouPromise Agent (E2 experimental)
-version=0.19.1-poc
-versionCode=20
+version=0.19.2-poc
+versionCode=21
 author=SogouPromise
 description=Native recording dispatch and HTTPS pairing. No audio upload or AI calls in this build.
