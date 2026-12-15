@@ -1,0 +1,50 @@
+name: Android ingest server compatibility
+on:
+  push:
+    branches: ['develop/android-asr-poc']
+    paths: ['server/**', 'frontend/app/**', '.github/workflows/android-ingest-server.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/develop/android-asr-poc'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Verify Android ingestion and legacy E1 regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          diff -qr frontend/app server/pwa_app
+          cd server
+          export CGO_ENABLED=0 GOFLAGS=-mod=readonly
+          go mod verify
+          go test -count=1 -v -run 'TestAndroidLocalIngestNoPaidASR|TestBoundDeviceModelIdentity|TestStageAProductionLibrary|TestStageBQueues' ./...
+          go test -count=1 ./...
+          go vet ./...
+          node --check pwa_app/app.js
+          node --check pwa_app/integration.js
+      - name: Build Linux preview binaries (not a production release)
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT="$GITHUB_WORKSPACE/android-ingest-server-preview"
+          mkdir -p "$OUT"
+          cd server
+          for arch in amd64 arm64; do
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" GOFLAGS=-mod=readonly go build -trimpath -ldflags='-s -w -buildid=' -o "$OUT/sogoupromise-linux-$arch" .
+          done
+          cd "$OUT"
+          printf '%s\n' "$GITHUB_SHA" > SOURCE_COMMIT
+          sha256sum sogoupromise-linux-* SOURCE_COMMIT > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SogouPromise-Android-Ingest-Server-Preview
+          path: android-ingest-server-preview/
+          retention-days: 7
