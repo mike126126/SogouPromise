@@ -133,14 +133,37 @@ final class HistoryImport {
         final String id,title,path,language;final long duration,size,mtime;
         Entry(String i,String t,String p,String l,long d,long s,long m){id=i;title=t;path=p;language=l;duration=d;size=s;mtime=m;}
     }
-    static List<Entry> catalog(Context context)throws Exception{
+    static List<Entry> catalog(Context context)throws Exception{return catalog(context,false);}
+    static List<Entry> catalogAuto(Context context)throws Exception{return catalog(context,true);}
+    static Set<String> allSessionIds(Context context)throws Exception{
+        Set<String> ids=new TreeSet<>();
+        File file=context.getDatabasePath("b1pro.db");
+        if(!file.isFile())throw new IOException("OEM database absent");
+        try(SQLiteDatabase db=SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READONLY|SQLiteDatabase.NO_LOCALIZED_COLLATORS)){
+            if(!db.isReadOnly())throw new IOException("DB not read-only");
+            try(Cursor c=db.rawQuery("SELECT sessionId FROM session LIMIT 10001",null)){
+                int n=0;while(c.moveToNext()){
+                    if(++n>10000)throw new IOException("Baseline exceeds limit");
+                    String id=c.getString(0);if(id!=null&&id.matches("[0-9]{1,20}"))ids.add(id);
+                }
+            }
+        }
+        return ids;
+    }
+    static String identity(Entry e)throws Exception{
+        MessageDigest d=MessageDigest.getInstance("SHA-256");
+        byte[] digest=d.digest((e.id+"\n"+e.path+"\n"+e.size+"\n"+e.mtime).getBytes("UTF-8"));
+        StringBuilder b=new StringBuilder();for(byte x:digest)b.append(String.format(Locale.US,"%02x",x&255));return b.toString();
+    }
+    static boolean same(Entry a,Entry b){return a!=null&&b!=null&&a.id.equals(b.id)&&a.path.equals(b.path)&&a.size==b.size&&a.mtime==b.mtime;}
+    private static List<Entry> catalog(Context context,boolean auto)throws Exception{
         File base=Environment.getExternalStorageDirectory().getCanonicalFile();
         File dbFile=context.getDatabasePath("b1pro.db");
         if(!dbFile.isFile())throw new IOException("OEM database absent");
         Map<String,Entry> rows=new LinkedHashMap<>();Set<String> ambiguous=new HashSet<>();
         try(SQLiteDatabase db=SQLiteDatabase.openDatabase(dbFile.getPath(),null,SQLiteDatabase.OPEN_READONLY|SQLiteDatabase.NO_LOCALIZED_COLLATORS)){
             if(!db.isReadOnly())throw new IOException("DB not read-only");
-            try(Cursor c=db.rawQuery("SELECT sessionId,title,recognizePath,sourceLanguage,audioDuration FROM session WHERE inTrash=0 AND recognizePath IS NOT NULL ORDER BY createStamp DESC LIMIT 1001",null)){
+            try(Cursor c=db.rawQuery("SELECT sessionId,title,recognizePath,sourceLanguage,audioDuration FROM session WHERE inTrash=0 AND recognizePath IS NOT NULL"+(auto?" AND sessionType='Shorthand'":"")+" ORDER BY createStamp DESC LIMIT 1001",null)){
                 int count=0;
                 while(c.moveToNext()){
                     if(++count>1000)throw new IOException("Catalog exceeds experimental limit");
