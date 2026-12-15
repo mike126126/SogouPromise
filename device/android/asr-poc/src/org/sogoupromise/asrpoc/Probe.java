@@ -121,6 +121,10 @@ public final class Probe implements IXposedHookLoadPackage {
                     try{CloudSpool.reconcile(app,queue,()->{guard.check();power.check();});}
                     finally{if(!power.release()){unsafeEngine=true;throw new IOException("Spool wake lock release failed");}}
                 }
+                if(selected==null&&!unsafeEngine&&!powerDeferred&&PowerPolicy.allowed()&&new File(AutoDispatch.privateDir(app),"sync-v192-enabled").isFile()){
+                    try{if(CloudUpload.attempt(app,guard::check))retry=true;}
+                    catch(Exception deferred){diagnostic("Cloud upload deferred: "+deferred.getClass().getSimpleName());retry=true;}
+                }
                 if(retry&&!unsafeEngine)AutoDispatch.retry();
             }catch(Throwable e){
                 diagnostic("Agent dispatch deferred: "+e);
@@ -135,7 +139,7 @@ public final class Probe implements IXposedHookLoadPackage {
     }
 
     public Probe() {
-        diagnostic("v0.19.1 entry constructed");
+        diagnostic("v0.19.2 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -172,11 +176,11 @@ public final class Probe implements IXposedHookLoadPackage {
                         BlockDiagnostics.attach(a.getApplicationContext());
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v191.txt");
+                        File marker = new File(dir, "ready-v192.txt");
                         if(READY_WRITTEN.compareAndSet(false,true)){
                             Thread t=new Thread(()->{
                                 try(FileOutputStream stream=new FileOutputStream(marker)){
-                                    stream.write(("v0.19.1 pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));
+                                    stream.write(("v0.19.2 pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));
                                     diagnostic("launcher resumed; ready marker written");
                                 }catch(IOException e){READY_WRITTEN.set(false);diagnostic("Ready marker failed");}
                             },"SogouReadyMarker");t.setPriority(Thread.MIN_PRIORITY);t.start();
