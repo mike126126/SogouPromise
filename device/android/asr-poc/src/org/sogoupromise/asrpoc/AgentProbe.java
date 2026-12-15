@@ -22,7 +22,7 @@ final class AgentProbe {
             InputStream in=socket.getInputStream();
             while((n=in.read(b))!=-1){if(out.size()+n>65536)throw new IOException("Response too large");out.write(b,0,n);}
             JSONObject result=new JSONObject(out.toString("UTF-8"));
-            if(!result.optBoolean("ok")||!"0.19.1-poc".equals(result.optString("version"))||result.optInt("uid")!=65534)
+            if(!result.optBoolean("ok")||!"0.19.2-poc".equals(result.optString("version"))||result.optInt("uid")!=65534)
                 throw new IOException("Agent request rejected: "+result.optString("error","protocol mismatch"));
             return result;
         }
@@ -37,7 +37,7 @@ final class AgentProbe {
                         .put("oem_uid",android.os.Process.myUid()).put("agent_pid",result.getInt("pid"))
                         .put("agent_uid",result.getInt("uid")).put("protocol",result.getString("version"));
                     File dir=new File(app.getFilesDir(),"sogoupromise-asr-poc");
-                    AtomicFile f=new AtomicFile(new File(dir,"agent-v191-handshake.json"));
+                    AtomicFile f=new AtomicFile(new File(dir,"agent-v192-handshake.json"));
                     FileOutputStream stream=f.startWrite();
                     try{stream.write(marker.toString().getBytes("UTF-8"));f.finishWrite(stream);}
                     catch(Exception e){f.failWrite(stream);throw e;}
