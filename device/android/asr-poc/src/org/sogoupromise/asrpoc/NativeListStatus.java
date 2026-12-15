@@ -11,22 +11,36 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.*;
 import java.util.*;
 
-/** E2: read-only overlay on the original list status label. No new views or OEM DB writes. */
+/** E2: read-only overlay on the original list content preview. No new views or OEM DB writes. */
 final class NativeListStatus {
     private static final String FRAGMENT="com.sogou.iot.b1pro.launcher.ui.record.RecordListFragment";
-    private static final int STATUS=0x7f0a0274,TIPS=0x7f0a0272,UNTRANS=0x7f1204fc;
+    private static final int CONTENT=0x7f0a026f,UNTRANS=0x7f1204fc;
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static final WeakHashMap<View,Row> rows=new WeakHashMap<>();
     private static final ThreadLocal<Binding> binding=new ThreadLocal<>();
     private static WeakReference<View> listRoot=new WeakReference<>(null);
     private static boolean visible,reading,dirty;
-    private static Method getView,getStatusView,getTipsTextView,sessionId,recognizePath,inTrash,sessionType;
+    private static Method getView,getContentTextView,sessionId,recognizePath,inTrash,sessionType;
     private static final Map<String,Cached> finished=new LinkedHashMap<String,Cached>(32,0.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,Cached> e){return size()>128;}
     };
     private static final class Cached{
-        final long size,mtime;final String label;
-        Cached(File f,String label){size=f.length();mtime=f.lastModified();this.label=label;}
+        final long size,mtime;final Preview preview;
+        Cached(File f,Preview preview){size=f.length();mtime=f.lastModified();this.preview=preview;}
+    }
+    private static final class Preview{
+        final String text;final boolean complete;
+        Preview(String t,boolean c){text=t;complete=c;}
+    }
+    private static Preview status(String text){return new Preview(text,false);}
+    private static Preview transcript(String text){
+        // Use the actual transcript, not an invented summary or status. Keep the
+        // original TextView's three-line ellipsize behavior.
+        String flat=text.replaceAll("[\\s\\u3000]+"," ").trim();
+        if(flat.isEmpty())return new Preview("（未识别到文字）",true);
+        int count=flat.codePointCount(0,flat.length());
+        if(count>240)flat=flat.substring(0,flat.offsetByCodePoints(0,240))+"…";
+        return new Preview(flat,true);
     }
     private static final class Binding{
         final Object adapter,holder;Object session;boolean conflict;
@@ -57,11 +71,13 @@ final class NativeListStatus {
         Class<?> h=Class.forName(FRAGMENT+"$RecordListViewHolder",false,cl);
         Class<?> vh=Class.forName("androidx.recyclerview.widget.RecyclerView$ViewHolder",false,cl);
         Class<?> s=Class.forName("com.sogou.iot.b1pro.launcher.db.Session",false,cl);
+        Class<?> c4=Class.forName(a.getName()+"$onBindViewHolder$4",false,cl);
         Class<?> c5=Class.forName(a.getName()+"$onBindViewHolder$5",false,cl);
         Class<?> c6=Class.forName(a.getName()+"$onBindViewHolder$6",false,cl);
-        getView=h.getMethod("getView");getStatusView=h.getMethod("getStatusView");getTipsTextView=h.getMethod("getTipsTextView");
+        getView=h.getMethod("getView");getContentTextView=h.getMethod("getContentTextView");
         sessionId=s.getMethod("getSessionId");recognizePath=s.getMethod("getRecognizePath");
         inTrash=s.getMethod("getInTrash");sessionType=s.getMethod("getSessionType");
+        Constructor<?> k4=c4.getDeclaredConstructor(a,s);
         Constructor<?> k5=c5.getDeclaredConstructor(a,s,int.class);
         Constructor<?> k6=c6.getDeclaredConstructor(a,int.class,s,vh);
         Method bind=a.getDeclaredMethod("onBindViewHolder",vh,int.class);
@@ -69,6 +85,11 @@ final class NativeListStatus {
         Method resume=f.getDeclaredMethod("onResume"),pause=f.getDeclaredMethod("onPause"),destroy=f.getDeclaredMethod("onDestroyView");
         // The actual Session passed to the OEM row's click listeners is authoritative.
         // No memo-offset arithmetic or title-based matching.
+        XposedBridge.hookMethod(k4,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p){
+                Binding b=binding.get();if(b!=null&&b.adapter==p.args[0])b.accept(p.args[1]);
+            }
+        });
         XposedBridge.hookMethod(k5,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p){
                 Binding b=binding.get();if(b!=null&&b.adapter==p.args[0])b.accept(p.args[1]);
@@ -97,13 +118,19 @@ final class NativeListStatus {
                     long id=((Number)sessionId.invoke(session)).longValue();Object raw=recognizePath.invoke(session);
                     if(id<=0||!(raw instanceof String)||!((String)raw).startsWith("/"))return;
                     View v=(View)getView.invoke(b.holder);
-                    TextView status=(TextView)getStatusView.invoke(b.holder),tips=(TextView)getTipsTextView.invoke(b.holder);
-                    if(status.getId()!=STATUS||tips.getId()!=TIPS)return;
-                    String untrans=v.getResources().getString(UNTRANS);
-                    TextView target=isUntrans(status,untrans)?status:isUntrans(tips,untrans)?tips:null;
-                    if(target==null)return;
-                    rows.put(v,new Row(v,target,Long.toString(id),(String)raw));changed();
-                }catch(Throwable e){log("v0.17.1 list row refused: "+e.getClass().getSimpleName());}
+                    TextView target=(TextView)getContentTextView.invoke(b.holder);
+                    if(target==null||target.getId()!=CONTENT||v.findViewById(CONTENT)!=target)return;
+                    if(!isUntrans(target,v.getResources().getString(UNTRANS)))return;
+                    Row row=new Row(v,target,Long.toString(id),(String)raw);rows.put(v,row);
+                    if(!v.isAttachedToWindow())v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
+                        @Override public void onViewAttachedToWindow(View view){
+                            view.removeOnAttachStateChangeListener(this);
+                            if(rows.get(view)==row)changed();
+                        }
+                        @Override public void onViewDetachedFromWindow(View view){}
+                    });
+                    changed();
+                }catch(Throwable e){log("v0.17.2 list row refused: "+e.getClass().getSimpleName());}
             }
         });
         XposedBridge.hookMethod(created,new XC_MethodHook(){
@@ -124,10 +151,12 @@ final class NativeListStatus {
                 visible=false;listRoot.clear();rows.clear();MAIN.removeCallbacks(REFRESH);
             }
         });
-        log("v0.17.1 native list hook installed");
+        log("v0.17.2 native list hook installed");
     }
     private static boolean isUntrans(TextView v,String original){
-        return v!=null&&(original.contentEquals(v.getText())||"未转写".contentEquals(v.getText()));
+        if(v==null)return false;
+        String text=v.getText().toString().trim();
+        return original.equals(text)||"未转写".equals(text)||"(未转写)".equals(text)||"（未转写）".equals(text);
     }
     static void changed(){
         if(Looper.myLooper()!=Looper.getMainLooper()){MAIN.post(()->changed());return;}
@@ -158,7 +187,7 @@ final class NativeListStatus {
         if(batch.isEmpty())return;
         reading=true;Context app=root.getContext().getApplicationContext();
         Thread worker=new Thread(()->{
-            Map<Row,String> updates=new IdentityHashMap<>();
+            Map<Row,Preview> updates=new IdentityHashMap<>();
             try{
                 Map<String,HistoryImport.Entry> entries=new HashMap<>();
                 for(HistoryImport.Entry e:HistoryImport.catalog(app))entries.put(e.id,e);
@@ -168,11 +197,11 @@ final class NativeListStatus {
                     try{
                         HistoryImport.Entry e=entries.get(row.id);
                         if(e==null||!new File(row.path).getCanonicalPath().equals(e.path))continue;
-                        String label=resolve(q,e,agent);
+                        Preview label=resolve(q,e,agent);
                         if(label!=null)updates.put(row,label);
                     }catch(Exception ignored){}
                 }
-            }catch(Exception e){log("v0.17.1 list refresh deferred: "+e.getClass().getSimpleName());}
+            }catch(Exception e){log("v0.17.2 list refresh deferred: "+e.getClass().getSimpleName());}
             MAIN.post(()->{
                 try{
                     View current=listRoot.get();
@@ -180,7 +209,7 @@ final class NativeListStatus {
                     for(Row row:batch){
                         View v=row.view.get();TextView t=row.label.get();
                         if(v==null||t==null||rows.get(v)!=row||!belongs(v,current)||!v.isShown())continue;
-                        String value=updates.get(row);
+                        Preview value=updates.get(row);
                         if(value==null){row.restore();continue;}
                         if(row.applied==null){
                             if(!isUntrans(t,t.getResources().getString(UNTRANS)))continue;
@@ -189,28 +218,31 @@ final class NativeListStatus {
                             row.applied=null;if(!isUntrans(t,t.getResources().getString(UNTRANS)))continue;
                             row.original=t.getText();
                         }
-                        String label=row.original.toString().startsWith("(")?"("+value+")":value;
+                        String label=value.complete?value.text:
+                            row.original.toString().startsWith("(")?"("+value.text+")":
+                            row.original.toString().startsWith("（")?"（"+value.text+"）":value.text;
                         if(!label.contentEquals(t.getText()))t.setText(label);
                         row.applied=label;
-                        if("已转写".equals(value))marker(app,row.id,t.getId());
+                        if(value.complete&&t.isShown()&&label.contentEquals(t.getText()))marker(app,row.id,t.getId(),label);
                     }
                 }finally{reading=false;if(dirty)changed();}
             });
         },"SogouListStatus");
         worker.setPriority(Thread.MIN_PRIORITY);worker.start();
     }
-    private static String resolve(File queue,HistoryImport.Entry e,JSONObject agent)throws Exception{
+    private static Preview resolve(File queue,HistoryImport.Entry e,JSONObject agent)throws Exception{
         File job=HistoryImport.associated(queue,e);
         if(job!=null){
             File file=new File(job,"result.json"),bak=new File(file.getPath()+".bak");
             File actual=bak.isFile()?bak:file;
             if(actual.isFile()){
                 String key=actual.getPath();Cached old=finished.get(key);
-                if(old!=null&&old.size==actual.length()&&old.mtime==actual.lastModified())return old.label;
+                if(old!=null&&old.size==actual.length()&&old.mtime==actual.lastModified())return old.preview;
                 JSONObject r=HistoryImport.readJson(file);
                 if(r==null)return null;
-                String label="all_segments_confirmed".equals(r.optString("status"))?"已转写":"转写失败";
-                if("已转写".equals(label)){
+                boolean done="all_segments_confirmed".equals(r.optString("status"));
+                Preview label=done?transcript(r.optString("transcript","")):status("转写失败");
+                if(done){
                     JSONObject m=HistoryImport.readJson(new File(job,"history-source.json"));
                     if(m==null||!m.optString("normalized_sha256").equals(r.optString("input_sha256"))
                         ||m.optLong("normalized_samples",0)<=0||!job.getName().endsWith("-"+m.optString("normalized_sha256")))return null;
@@ -218,34 +250,39 @@ final class NativeListStatus {
                 finished.put(key,new Cached(actual,label));return label;
             }
             JSONObject p=HistoryImport.readJson(new File(job,"progress.json"));
-            if(p==null)return "等待转写";
+            if(p==null)return status("等待转写");
             String status=p.optString("status");
-            if("running".equals(status))return "转写中";
-            if("waiting_for_idle".equals(status))return "录音优先";
-            if("power_deferred".equals(status)||"power_unavailable".equals(status))return "电源保护";
-            return "等待转写";
+            if("running".equals(status))return status("转写中");
+            if("waiting_for_idle".equals(status))return status("录音优先");
+            if("power_deferred".equals(status)||"power_unavailable".equals(status))return status("电源保护");
+            return status("等待转写");
         }
         if(agent!=null){
             JSONObject task=AutoDispatch.find(agent,e);
             if(task!=null)switch(task.optString("state")){
-                case "pending_local":return "等待转写";
-                case "waiting_cloud":return "等待云端";
-                case "local_failed":return "转写失败";
-                case "duplicate_audio":return "已有任务";
+                case "pending_local":return status("等待转写");
+                case "waiting_cloud":return status("等待云端");
+                case "local_failed":return status("转写失败");
+                case "duplicate_audio":return status("已有任务");
                 // Never advertise completion if the corresponding result is absent.
-                case "local_done":return "结果待恢复";
+                case "local_done":return status("结果待恢复");
                 default:return null;
             }
         }
         return null;
     }
     private static final Set<String> marked=new HashSet<>();
-    private static void marker(Context app,String id,int viewId){
+    private static void marker(Context app,String id,int viewId,String preview){
         if(marked.size()>=128||!marked.add(id))return;
         // Diagnostic only; do not write any user content or OEM records.
-        final String line=id+" "+Integer.toHexString(viewId)+" "+android.os.Process.myPid()+"\n";
+        final String line;
+        try{
+            byte[] sum=java.security.MessageDigest.getInstance("SHA-256").digest(preview.getBytes("UTF-8"));
+            StringBuilder hex=new StringBuilder();for(byte b:sum)hex.append(String.format(Locale.US,"%02x",b&255));
+            line=id+" "+Integer.toHexString(viewId)+" "+android.os.Process.myPid()+" "+hex+"\n";
+        }catch(Exception e){return;}
         Thread t=new Thread(()->{
-            try(FileOutputStream out=new FileOutputStream(new File(app.getFilesDir(),"sogoupromise-asr-poc/list-v171-applied.log"),true)){
+            try(FileOutputStream out=new FileOutputStream(new File(app.getFilesDir(),"sogoupromise-asr-poc/list-v172-preview.log"),true)){
                 out.write(line.getBytes("UTF-8"));
             }catch(IOException ignored){}
         },"SogouListMarker");t.setPriority(Thread.MIN_PRIORITY);t.start();
