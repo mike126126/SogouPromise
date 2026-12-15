@@ -4,6 +4,7 @@ package main
 // left intact. Automatic admission is a separate opt-in bound to one identity.
 import (
  "errors"
+ "net"
  "os"
  "path/filepath"
  "strings"
@@ -61,6 +62,9 @@ func(q *autoQueue) setEnabled(uid uint32,on bool)error{
  p.Enabled=on
  return atomicJSON(q.policyPath(),p)
 }
+func(q *autoQueue) enabled()bool{
+ p,e:=q.policy();if e!=nil||!p.Enabled{return false};binding,e:=q.binding();return e==nil&&binding==p.Binding
+}
 func(q *autoQueue) authorized(m spoolManifest)error{
  p,e:=q.policy();if e!=nil||!p.Enabled||p.Binding!=m.Binding{return errors.New("automatic sync not authorized for binding")}
  current,e:=q.binding();if e!=nil||current!=p.Binding{return errors.New("automatic sync binding changed")}
@@ -82,13 +86,13 @@ func(q *autoQueue) progress(id string)(syncProgress,error){
  if _,e:=q.manifest(id);e!=nil{return p,e}
  e:=readPrivate(q.progressPath(id),&p)
  if os.IsNotExist(e){return syncProgress{Schema:1,Record:id,Phase:"armed"},nil}
- if e!=nil||p.Schema!=1||p.Record!=id||p.Attempts<0||p.Attempts>12||(p.Phase!="armed"&&p.Phase!="retry"&&p.Phase!="done")||(p.Phase=="done"&&!validHex(p.Receipt,32)){return p,errors.New("invalid queued progress")}
+ if e!=nil||p.Schema!=1||p.Record!=id||p.Attempts<0||p.Attempts>12||p.NextAttempt<0||(p.Phase!="armed"&&p.Phase!="retry"&&p.Phase!="done")||(p.Phase=="done"&&!validHex(p.Receipt,32)){return p,errors.New("invalid queued progress")}
  return p,nil
 }
 func(q *autoQueue) completed(id string)bool{p,e:=q.progress(id);return e==nil&&p.Phase=="done"}
 func(q *autoQueue) saveProgress(p syncProgress)error{
  if _,e:=q.manifest(p.Record);e!=nil{return e}
- if p.Schema!=1||p.Attempts<0||p.Attempts>12||(p.Phase!="armed"&&p.Phase!="retry"&&p.Phase!="done")||(p.Phase=="done"&&!validHex(p.Receipt,32)){return errors.New("invalid queue progress")}
+ if p.Schema!=1||p.Attempts<0||p.Attempts>12||p.NextAttempt<0||(p.Phase!="armed"&&p.Phase!="retry"&&p.Phase!="done")||(p.Phase=="done"&&!validHex(p.Receipt,32)){return errors.New("invalid queue progress")}
  old,e:=q.progress(p.Record);if e!=nil{return e}
  if old.Phase=="done"{
   if p!=old{return errors.New("completed receipt immutable")}
@@ -105,7 +109,7 @@ func(q *autoQueue) reclaim(id string)error{
   p:=filepath.Join(root,name)
   st,e:=os.Lstat(p);if os.IsNotExist(e){continue};if e!=nil{return e}
   if !st.Mode().IsRegular()||st.Mode().Perm()!=0600{return errors.New("unexpected staging file")}
-  if e=os.Remove(p);e!=nil{return e}
+  if e=os.Remove(p);e!=nil&&!os.IsNotExist(e){return e}
  }
  d,e:=os.Open(root);if e!=nil{return e};defer d.Close();return d.Sync()
 }
@@ -127,9 +131,26 @@ func(q *autoQueue) admit(offer spoolOffer)error{
  if total>=autoQueueMaxRecords||pending>=autoQueueMaxPending||bytes+offer.Size+offer.TextSize>autoQueueMaxBytes{return errors.New("automatic queue quota reached")}
  return nil
 }
+func(q *autoQueue) status(id string)(syncProgress,error){
+ p:=syncProgress{Schema:1,Record:id,Phase:"not_staged"}
+ if !validHex(id,32){return p,errors.New("invalid recording identity")}
+ if !q.enabled(){return syncProgress{Schema:1,Phase:"disabled"},nil}
+ if _,e:=os.Lstat(q.recordDir(id));os.IsNotExist(e){return p,nil}else if e!=nil{return p,e}
+ if _,e:=q.ready(id);e!=nil{return p,e};return q.progress(id)
+}
 func(q *autoQueue) ready(id string)(spoolManifest,error){
  m,e:=q.manifest(id);if e!=nil{return m,e}
  if e=q.authorized(m);e!=nil{return m,e}
  fresh,e:=spoolIdentity(q.dir,m.Offer);if e!=nil||fresh!=m{return m,errors.New("queued recording identity changed")}
  return m,nil
+}
+
+const autoSpoolSocket="@org.sogoupromise.agent.spool.v193"
+func(q *autoQueue) start()(*net.UnixListener,error){
+ l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:autoSpoolSocket,Net:"unix"});if e!=nil{return nil,e}
+ go func(){for{
+  c,e:=l.AcceptUnix();if e!=nil{return}
+  func(){defer c.Close();uid,e:=peer(c);if e!=nil||uid!=1000{return};receiveSpoolMode(c,q.dir,q.root,q)}()
+ }}()
+ return l,nil
 }

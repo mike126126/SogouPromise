@@ -16,6 +16,7 @@ import (
 )
 
 const syncSocket="@org.sogoupromise.agent.upload.v192"
+const autoSyncSocket="@org.sogoupromise.agent.upload.v193"
 type syncProgress struct{
  Schema int `json:"schema"`
  Record string `json:"record_id"`
@@ -25,6 +26,7 @@ type syncProgress struct{
  Created string `json:"created,omitempty"`
  Error string `json:"error,omitempty"`
  Receipt string `json:"receipt,omitempty"`
+ NextAttempt int64 `json:"next_attempt,omitempty"`
 }
 type syncStart struct{
  Record string `json:"record_id"`
@@ -36,6 +38,8 @@ type syncRunner struct{
  dir string
  cloud *cloudManager
  active bool
+ activeRecord string
+ auto *autoQueue
  broken bool
 }
 func (r *syncRunner) path()string{return filepath.Join(r.dir,"sync-v192.json")}
@@ -59,6 +63,7 @@ func(r *syncRunner) save(p syncProgress)error{
  if e:=atomicJSON(r.path(),p);e!=nil{r.broken=true;return errors.New("sync persistence failed; restart required")};return nil
 }
 func(r *syncRunner) command(req request,uid uint32)(syncProgress,error){
+ if r.auto!=nil{return r.autoCommand(req,uid)}
  r.mu.Lock();defer r.mu.Unlock()
  if r.broken{return syncProgress{},errors.New("sync state unavailable")}
  p,e:=r.read();if e!=nil{return p,e}
@@ -71,8 +76,28 @@ func(r *syncRunner) command(req request,uid uint32)(syncProgress,error){
  p.Schema=1;p.Record=m.Record;p.Phase="armed";p.Attempts=0;p.Error=""
  return p,r.save(p)
 }
+func(r *syncRunner) autoCommand(req request,uid uint32)(syncProgress,error){
+ r.mu.Lock();defer r.mu.Unlock()
+ if r.broken{return syncProgress{},errors.New("sync state unavailable")}
+ if req.Op=="sync_auto_enable"||req.Op=="sync_auto_disable"{
+  if uid!=0{return syncProgress{},errors.New("root explicit authorization required")}
+  if e:=r.auto.setEnabled(uid,req.Op=="sync_auto_enable");e!=nil{return syncProgress{},e}
+  if req.Op=="sync_auto_disable"&&r.active{r.cloud.mu.Lock();if r.cloud.syncCancel!=nil{r.cloud.syncCancel()};r.cloud.mu.Unlock()}
+ }
+ switch req.Op{
+ case "sync_auto_status","sync_auto_enable","sync_auto_disable":
+  p:=syncProgress{Schema:1,Phase:"disabled"};if r.auto.enabled(){p.Phase="enabled"};return p,nil
+ case "sync_auto_record":
+  p,e:=r.auto.status(req.ID);if e==nil&&r.active&&r.activeRecord==req.ID{p.Phase="uploading"};return p,e
+ default:return syncProgress{},errors.New("unsupported auto sync operation")
+ }
+}
+func(r *syncRunner) readFor(id string)(syncProgress,error){if r.auto!=nil{return r.auto.status(id)};return r.read()}
+func(r *syncRunner) readyFor(id string)(spoolManifest,error){if r.auto!=nil{return r.auto.ready(id)};return r.ready()}
+func(r *syncRunner) saveFor(p syncProgress)error{if r.auto!=nil{if e:=r.auto.saveProgress(p);e!=nil{r.broken=true;return errors.New("automatic sync persistence failed")};return nil};return r.save(p)}
 func(r *syncRunner) start()( *net.UnixListener,error){
- l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:syncSocket,Net:"unix"});if e!=nil{return nil,e}
+ name:=syncSocket;if r.auto!=nil{name=autoSyncSocket}
+ l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:name,Net:"unix"});if e!=nil{return nil,e}
  go func(){for{c,e:=l.AcceptUnix();if e!=nil{return};r.connection(c)}}()
  return l,nil
 }
@@ -90,35 +115,39 @@ func(r *syncRunner) permittedConnection(c *net.UnixConn){
  if d.Decode(&in)!=nil||d.Decode(new(any))!=io.EOF||!validHex(in.Record,32)||len(in.Name)<1||len(in.Name)>256||!utf8.ValidString(in.Name)||strings.ContainsAny(in.Name,"\x00\r\n"){return}
  if _,e=time.Parse("2006-01-02 15:04:05",in.Created);e!=nil{return}
  r.mu.Lock()
- p,e:=r.read()
- if e!=nil||r.broken||r.active||p.Record!=in.Record||p.Phase=="not_armed"||p.Phase=="done"||p.Attempts>=12{r.mu.Unlock();return}
- m,e:=r.ready();if e!=nil||m.Record!=p.Record{r.mu.Unlock();return}
+ p,e:=r.readFor(in.Record)
+ if e!=nil||r.broken||r.active||p.Record!=in.Record||(p.Phase!="armed"&&p.Phase!="retry")||(r.auto==nil&&p.Attempts>=12)||(r.auto!=nil&&p.NextAttempt>time.Now().Unix()){r.mu.Unlock();return}
+ m,e:=r.readyFor(in.Record);if e!=nil||m.Record!=p.Record{r.mu.Unlock();return}
  if p.Created==""{p.Created=in.Created;p.Name=in.Name}else if p.Created!=in.Created{r.mu.Unlock();return}
- p.Attempts++;p.Phase="retry";p.Error="interrupted";if e=r.save(p);e!=nil{r.mu.Unlock();return}
- r.active=true;r.mu.Unlock()
- defer func(){r.mu.Lock();r.active=false;r.mu.Unlock()}()
+ if p.Attempts<12{p.Attempts++};p.Phase="retry";p.Error="interrupted"
+ if r.auto!=nil{shift:=p.Attempts-1;if shift>7{shift=7};p.NextAttempt=time.Now().Add(time.Duration(5*(1<<shift))*time.Second).Unix()}
+ if e=r.saveFor(p);e!=nil{r.mu.Unlock();return}
+ r.active=true;r.activeRecord=in.Record;r.mu.Unlock()
+ defer func(){r.mu.Lock();r.active=false;r.activeRecord="";r.mu.Unlock()}()
  // Wait for first live recording/power permit before any network request.
  c.SetReadDeadline(time.Now().Add(2*time.Second))
  if b,e:=reader.ReadByte();e!=nil||b!=1{return}
  ctx,cancel:=context.WithTimeout(context.Background(),3*time.Minute);defer cancel()
  r.cloud.mu.Lock()
  binding:=r.cloud.disk
- if r.cloud.active||r.cloud.storageFailed||binding.Device!=m.Device||binding.Token==""||digest([]byte(binding.Device+"\n"+binding.Origin+"\n"+binding.Token))!=m.Binding{r.cloud.mu.Unlock();return}
+ if r.cloud.active||r.cloud.storageFailed||r.cloud.syncCancel!=nil||binding.Device!=m.Device||binding.Token==""||digest([]byte(binding.Device+"\n"+binding.Origin+"\n"+binding.Token))!=m.Binding{r.cloud.mu.Unlock();return}
  r.cloud.syncCancel=cancel;r.cloud.mu.Unlock()
  defer func(){r.cloud.mu.Lock();r.cloud.syncCancel=nil;r.cloud.mu.Unlock()}()
  guard:=func()error{
   if e:=ctx.Err();e!=nil{return e}
+  if r.auto!=nil{if e:=r.auto.authorized(m);e!=nil{return e}}
   r.cloud.mu.Lock();defer r.cloud.mu.Unlock()
   if r.cloud.active||r.cloud.storageFailed||r.cloud.disk!=binding{return errors.New("binding operation or identity changed")};return nil
  }
  done:=make(chan byte,1)
  go func(){
-  receipt,err:=r.upload(ctx,m,p,binding,guard)
+  root:=filepath.Join(r.dir,"sync-spool-v19","ready");if r.auto!=nil{root=r.auto.recordDir(m.Record)}
+  receipt,err:=r.uploadFrom(ctx,root,m,p,binding,guard)
   r.mu.Lock();defer r.mu.Unlock()
   p.Phase="retry";p.Error="upload interrupted or server unavailable"
-  if err==nil{p.Phase="done";p.Error="";p.Receipt=receipt}
+  if err==nil{p.Phase="done";p.Error="";p.Receipt=receipt;p.NextAttempt=0}else if r.auto!=nil{shift:=p.Attempts-1;if shift>7{shift=7};p.NextAttempt=time.Now().Add(time.Duration(5*(1<<shift))*time.Second).Unix()}
   if err!=nil&&ctx.Err()==nil{p.Error=err.Error();if len(p.Error)>160{p.Error="upload failed"}}
-  if r.save(p)!=nil{done<-2}else if err==nil{done<-1}else{done<-2}
+  if r.saveFor(p)!=nil{done<-2}else if err==nil{if r.auto!=nil{_ = r.auto.reclaim(m.Record)};done<-1}else{done<-2}
  }()
  // Socket loss, a missing permit, or recording/power block cancels in-flight HTTP.
  // Wait for worker exit before releasing the single active slot.

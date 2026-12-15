@@ -191,10 +191,16 @@ func serve()error{
  // Abstract Unix socket, no TCP listener. Verify client UID using SO_PEERCRED.
  l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:socket,Net:"unix"});if e!=nil{return e};defer l.Close()
  spool,se:=startSpool(stateDir);if se!=nil{log.Print("Private sync spool unavailable; local tasks remain active")}else{defer spool.Close()}
- var runner *syncRunner
+ var runner,autoRunner *syncRunner
  if cloud!=nil{
   candidate:=&syncRunner{dir:stateDir,cloud:cloud}
   listener,err:=candidate.start();if err!=nil{log.Print("Sync runner unavailable")}else{runner=candidate;defer listener.Close()}
+  q,err:=openAutoQueue(stateDir);if err!=nil{log.Print("Automatic sync queue unavailable")}else{
+   sl,err:=q.start();if err!=nil{log.Print("Automatic spool unavailable")}else{
+    defer sl.Close();candidate:=&syncRunner{dir:stateDir,cloud:cloud,auto:q}
+    al,err:=candidate.start();if err!=nil{log.Print("Automatic upload runner unavailable")}else{autoRunner=candidate;defer al.Close()}
+   }
+  }
  }
  sig:=make(chan os.Signal,1);signal.Notify(sig,syscall.SIGTERM,syscall.SIGINT);defer signal.Stop(sig)
  go func(){<-sig;l.Close()}()
@@ -211,7 +217,8 @@ func serve()error{
      _=json.NewEncoder(c).Encode(reply)
     }else if strings.HasPrefix(r.Op,"sync_"){
      reply:=response{Version:version,UID:os.Getuid(),PID:os.Getpid()}
-     if runner==nil{reply.Error="sync unavailable"}else{v,err:=runner.command(r,uid);if err!=nil{reply.Error=err.Error()}else{v.Name="";v.Created="";reply.OK=true;reply.Sync=&v}}
+     selected:=runner;if strings.HasPrefix(r.Op,"sync_auto_"){selected=autoRunner}
+     if selected==nil{reply.Error="sync unavailable"}else{v,err:=selected.command(r,uid);if err!=nil{reply.Error=err.Error()}else{v.Name="";v.Created="";reply.OK=true;reply.Sync=&v}}
      _=json.NewEncoder(c).Encode(reply)
     }else{_ = json.NewEncoder(c).Encode(handle(&s,stateDir,r,uid))}
    }
@@ -281,7 +288,8 @@ func main(){
  switch os.Args[1]{
  case "serve":e=serve()
  case "supervise":if len(os.Args)!=3{log.Fatal("module path required")};e=supervise(os.Args[2])
- case "status","pair_status","sync_status":e=client(request{Op:os.Args[1]})
+ case "status","pair_status","sync_status","sync_auto_status","sync_auto_enable","sync_auto_disable":e=client(request{Op:os.Args[1]})
+ case "sync_auto_record":if len(os.Args)!=3{log.Fatal("record ID required")};e=client(request{Op:os.Args[1],ID:os.Args[2]})
  case "sync_arm":if len(os.Args)!=3{log.Fatal("record ID required")};e=client(request{Op:"sync_arm",ID:os.Args[2]})
  case "test_enqueue","test_remove":
   if len(os.Args)!=3{log.Fatal("test ID required")};e=client(request{Op:os.Args[1],ID:os.Args[2]})
