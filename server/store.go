@@ -36,6 +36,11 @@ CREATE TABLE IF NOT EXISTS devices (
  id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE,
  created INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
 );
+-- Additive metadata table: old E1 device rows, tokens and recordings stay intact.
+CREATE TABLE IF NOT EXISTS device_models (
+ device_id TEXT PRIMARY KEY REFERENCES devices(id),
+ model TEXT NOT NULL CHECK(model IN ('E1','E2','S1'))
+);
 CREATE TABLE IF NOT EXISTS pair_grants (
  grant_hash TEXT PRIMARY KEY, device_id TEXT NOT NULL, nonce TEXT NOT NULL,
  expires INTEGER NOT NULL, used_token_hash TEXT NOT NULL DEFAULT ''
