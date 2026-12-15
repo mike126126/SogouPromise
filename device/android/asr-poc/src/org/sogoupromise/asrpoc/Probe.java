@@ -22,6 +22,7 @@ public final class Probe implements IXposedHookLoadPackage {
     private static final String CALLBACK = "com.sogou.speech.ssasr.Engine$Callback";
     private static final String MODEL = "/vendor/etc/sogou/model/zh/model/butterfly/model_CH.awb";
     private static final AtomicBoolean RUNNING = new AtomicBoolean();
+    private static final AtomicBoolean READY_WRITTEN = new AtomicBoolean();
     private static volatile boolean unsafeEngine=false;
     private static volatile boolean powerDeferred=false;
     private static void startQueue(ClassLoader cl,android.content.Context app,File queue){
@@ -128,7 +129,7 @@ public final class Probe implements IXposedHookLoadPackage {
     }
 
     public Probe() {
-        diagnostic("v0.18.2 entry constructed");
+        diagnostic("v0.18.3 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -162,13 +163,18 @@ public final class Probe implements IXposedHookLoadPackage {
                         Activity a = (Activity) h.thisObject;
                         if (!launcher.isInstance(a)) return;
                         OemRecordingState.attach(a);
+                        BlockDiagnostics.attach(a.getApplicationContext());
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v182.txt");
-                        try (FileOutputStream stream = new FileOutputStream(marker)) {
-                            stream.write(("v0.18.2 pid=" + android.os.Process.myPid() + "\n").getBytes("UTF-8"));
+                        File marker = new File(dir, "ready-v183.txt");
+                        if(READY_WRITTEN.compareAndSet(false,true)){
+                            Thread t=new Thread(()->{
+                                try(FileOutputStream stream=new FileOutputStream(marker)){
+                                    stream.write(("v0.18.3 pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));
+                                    diagnostic("launcher resumed; ready marker written");
+                                }catch(IOException e){READY_WRITTEN.set(false);diagnostic("Ready marker failed");}
+                            },"SogouReadyMarker");t.setPriority(Thread.MIN_PRIORITY);t.start();
                         }
-                        diagnostic("launcher resumed; ready marker written");
                         File queue=new File(dir,"queue-v11");
                         android.content.Context appContext=a.getApplicationContext();
                         AgentProbe.start(appContext);
@@ -212,6 +218,8 @@ public final class Probe implements IXposedHookLoadPackage {
                 catch(Throwable e){diagnostic("Native list status hook unavailable: "+e);}
                 try{NativePairUi.install(p.classLoader);}
                 catch(Throwable e){diagnostic("Native pairing page unavailable: "+e);}
+                try{BlockDiagnostics.install(p.classLoader);diagnostic("v0.18.3 passive OEM watchdog capture installed");}
+                catch(Throwable e){diagnostic("OEM watchdog capture unavailable: "+e);}
             }
         } catch (Throwable e) {
             diagnostic("initialization failed: " + e);
