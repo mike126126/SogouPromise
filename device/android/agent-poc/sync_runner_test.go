@@ -5,6 +5,7 @@ import(
  "context"
  "crypto/x509"
  "encoding/json"
+ "io"
  "net"
  "net/http"
  "net/http/httptest"
@@ -27,8 +28,8 @@ func TestAuthorizedSyncPermitAndRecovery(t *testing.T){
  cancelled:=make(chan struct{},1)
  entered:=make(chan struct{},1)
  var m spoolManifest
- var offset int64
- var verified bool
+ var offset atomic.Int64
+ var verified atomic.Bool
  srv:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
   calls.Add(1)
   if r.Header.Get("Authorization")!="Bearer "+strings.Repeat("c",64){http.Error(w,"bad auth",401);return}
@@ -36,18 +37,24 @@ func TestAuthorizedSyncPermitAndRecovery(t *testing.T){
   id:=syncAudio{1,m.Device,m.Record,"wav",offer.Size,offer.SHA}
   switch r.URL.Path{
   case "/v2/device/identity":
-   if hold.Load(){entered<-struct{}{};<-r.Context().Done();cancelled<-struct{}{};return}
+   if hold.Load(){
+    // Drain the small request body so HTTP/1.1 can observe peer closure.
+    _,_=io.Copy(io.Discard,r.Body)
+    entered<-struct{}{}
+    select{case <-r.Context().Done():cancelled<-struct{}{};case <-time.After(8*time.Second):t.Error("HTTP cancellation not observed")}
+    return
+   }
    send(map[string]string{"device_id":m.Device,"model":"E2"})
   case "/v3/android/record":
    var v syncRegistration
    if json.NewDecoder(r.Body).Decode(&v)!=nil||v.Record!=m.Record||v.Engine!="local"||v.Name!="测试"{http.Error(w,"bad registration",400);return}
    send(map[string]string{"record_id":m.Record,"engine":"local"})
-  case "/v1/uploads/status":send(syncReply{syncAudio:id,Offset:offset})
-  case "/v1/uploads/chunk":offset=offer.Size;send(syncReply{syncAudio:id,Offset:offset})
-  case "/v1/uploads/commit":verified=true;send(syncReply{syncAudio:id,Offset:offset,Verified:true,Receipt:strings.Repeat("d",64)})
+  case "/v1/uploads/status":send(syncReply{syncAudio:id,Offset:offset.Load()})
+  case "/v1/uploads/chunk":offset.Store(offer.Size);send(syncReply{syncAudio:id,Offset:offset})
+  case "/v1/uploads/commit":verified.Store(true);send(syncReply{syncAudio:id,Offset:offset,Verified:true,Receipt:strings.Repeat("d",64)})
   case "/v3/android/transcript":
    var v syncTranscript
-   if !verified||json.NewDecoder(r.Body).Decode(&v)!=nil||v.Text!=string(txt){http.Error(w,"bad transcript",400);return}
+   if !verified.Load()||json.NewDecoder(r.Body).Decode(&v)!=nil||v.Text!=string(txt){http.Error(w,"bad transcript",400);return}
    b,_:=json.Marshal(v);send(map[string]string{"record_id":m.Record,"transcript_sha256":digest(b)})
   default:t.Error("unexpected route",r.URL.Path);http.NotFound(w,r)
   }
