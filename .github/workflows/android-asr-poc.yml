@@ -57,7 +57,7 @@ jobs:
           cat > stub/de/robv/android/xposed/XC_MethodHook.java <<'EOF'
           package de.robv.android.xposed;
           public abstract class XC_MethodHook {
-              public static class MethodHookParam { public Object thisObject; public Object[] args; public Object getResult(){throw new UnsupportedOperationException();} public void setResult(Object value){throw new UnsupportedOperationException();} }
+              public static class MethodHookParam { public Object thisObject; public Object[] args; public boolean hasThrowable(){throw new UnsupportedOperationException();} public Object getResult(){throw new UnsupportedOperationException();} public void setResult(Object value){throw new UnsupportedOperationException();} }
               public class Unhook {}
               protected void beforeHookedMethod(MethodHookParam p) throws Throwable {}
               protected void afterHookedMethod(MethodHookParam p) throws Throwable {}
