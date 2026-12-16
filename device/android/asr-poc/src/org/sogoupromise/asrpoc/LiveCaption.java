@@ -33,6 +33,8 @@ final class LiveCaption {
     private static final ThreadLocal<Boolean> RENDERING=new ThreadLocal<>();
     private static volatile boolean installed;
     private static volatile Session session;
+    private static final Object ROUTE_LOCK=new Object();
+    private static String observedSource="";
     private static volatile WeakReference<Activity> activity=new WeakReference<>(null);
     private static WeakReference<Object> fragment=new WeakReference<>(null);
     private static ClassLoader loader;
@@ -84,6 +86,7 @@ final class LiveCaption {
         taskSession=field(task,"sessionId");changeSession=field(task,"changeSessionId");
         language=field(task,"fromLanguage");engine=field(task,"engine");inputTotal=field(task,"inputTotalNum");
         Method execute=task.getDeclaredMethod("execute",data,fun);
+        Method switchLanguage=task.getDeclaredMethod("switchLanguage",String.class,String.class);
         Method feed=manager.getDeclaredMethod("feedExtAudio",int.class,Object.class,Map.class);
         Method layout=f.getDeclaredMethod("showContentLay");
         if(feed.getReturnType()!=int.class||execute.getReturnType()!=void.class||refresh.getReturnType()!=void.class)
@@ -92,6 +95,20 @@ final class LiveCaption {
         XposedBridge.hookMethod(execute,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p){if(installed)TASK.set(p.thisObject);}
             @Override protected void afterHookedMethod(MethodHookParam p){TASK.remove();}
+        });
+        // Observe successful OEM language transitions, including those without
+        // PCM callbacks. This is observational: never replace the OEM method.
+        XposedBridge.hookMethod(switchLanguage,new XC_MethodHook(){
+            @Override protected void afterHookedMethod(MethodHookParam p){
+                if(!installed||p.hasThrowable())return;
+                try{
+                    synchronized(ROUTE_LOCK){
+                        Session s=session;
+                        if(s!=null&&matchesTask(p.thisObject,s))
+                            selectRoute(s,LiveLanguage.normalize(language.get(p.thisObject)));
+                    }
+                }catch(Throwable e){Log.w(TAG,"LIVE_LANGUAGE_OBSERVE_ERROR "+e.getClass().getSimpleName());}
+            }
         });
         XposedBridge.hookMethod(feed,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p){
@@ -124,9 +141,28 @@ final class LiveCaption {
         });
         installed=true;Log.i(TAG,"LIVE_HOOKS_INSTALLED=1");
     }
-    private static void endSession(){
-        Session s=session;session=null;
+    private static void closeSession(Session s){
         if(s!=null){s.closed=true;Log.i(TAG,"LIVE_SESSION_END frames="+s.frames.get()+" displayed="+s.displayed.get());}
+    }
+    private static void endSession(){
+        synchronized(ROUTE_LOCK){
+            Session s=session;session=null;observedSource="";closeSession(s);
+        }
+    }
+    private static boolean matchesTask(Object t,Session s)throws Exception{
+        return taskSession.getLong(t)==s.id||changeSession.getLong(t)==s.id;
+    }
+    // A language generation owns its own failure flag, worker, and callbacks.
+    // Old workers keep the exclusive Probe lease until native cleanup completes.
+    // Never join a native worker on the audio or UI thread.
+    private static Session selectRoute(Session s,String route){
+        if(session!=s)return session;
+        if(s.route.equals(route))return s;
+        closeSession(s);
+        Session next=new Session(s.id,route);
+        session=next;
+        Log.i(TAG,"LIVE_LANGUAGE_CHANGED supported="+LiveLanguage.mandarin(route));
+        return next;
     }
     private static void updateSession(){
         try{
@@ -142,40 +178,56 @@ final class LiveCaption {
             Object mode=sessionType.getMethod("getSessionType").invoke(raw);
             Object lang=sessionType.getMethod("getSourceLanguage").invoke(raw);
             Object id=sessionType.getMethod("getSessionId").invoke(raw);
-            String l=lang==null?"":String.valueOf(lang).toLowerCase(Locale.ROOT);
-            if(!"Shorthand".equals(String.valueOf(mode))||(!l.isEmpty()&&!l.startsWith("zh"))||!(id instanceof Number)||((Number)id).longValue()<=0){
+            String l=LiveLanguage.normalize(lang);
+            if(!"Shorthand".equals(String.valueOf(mode))||!(id instanceof Number)||((Number)id).longValue()<=0){
                 endSession();return;
             }
             long sid=((Number)id).longValue();
-            Session s=session;
-            if(s==null||s.id!=sid){endSession();session=new Session(sid);Log.i(TAG,"LIVE_SESSION_READY=1");}
+            synchronized(ROUTE_LOCK){
+                Session s=session;
+                if(s==null||s.id!=sid){
+                    closeSession(s);observedSource=l;session=new Session(sid,l);
+                    Log.i(TAG,"LIVE_SESSION_READY=1");
+                }else if(!l.equals(observedSource)){
+                    // React to a changed session selection, but do not reset the
+                    // task-observed route on every poll of a stale session field.
+                    observedSource=l;selectRoute(s,l);
+                }
+            }
         }catch(Throwable e){endSession();if(!warned){warned=true;Log.w(TAG,"SESSION_READ_ERROR "+e.getClass().getSimpleName());}}
     }
     private static final class Session {
         final long id;
+        final String route;
         volatile boolean closed,failed,oem,shown,engineStarted,engineReleased;
         volatile Worker worker;
         final AtomicInteger frames=new AtomicInteger(),displayed=new AtomicInteger();
-        Session(long id){this.id=id;}
-        boolean active(){return session==this&&!closed&&!failed&&!oem&&PowerPolicy.allowed();}
+        Session(long id,String route){this.id=id;this.route=route;}
+        boolean active(){return session==this&&!closed&&!failed&&!oem&&LiveLanguage.mandarin(route)&&PowerPolicy.allowed();}
         void fail(String why){if(!failed){failed=true;Log.w(TAG,"LIVE_DEFERRED "+why);}}
     }
     private static void tap(Object manager,Object[] args)throws Exception{
-        Session s=session;Object t=TASK.get();
-        if(s==null||!s.active()||t==null||args==null||args.length!=3||!(args[0] instanceof Integer)||((Integer)args[0])<=0||!(args[1] instanceof short[]))return;
-        if(engine.get(t)!=manager||(taskSession.getLong(t)!=s.id&&changeSession.getLong(t)!=s.id))return;
-        Object lang=language.get(t);
-        if(lang==null||!String.valueOf(lang).toLowerCase(Locale.ROOT).startsWith("zh"))return;
+        Object t=TASK.get();
+        if(t==null||args==null||args.length!=3||!(args[0] instanceof Integer)||((Integer)args[0])<=0||!(args[1] instanceof short[]))return;
         short[] pcm=(short[])args[1];
         if(pcm.length==0)return;
-        if(pcm.length>MAX_BLOCK){s.fail("pcm_block_limit");return;}
-        Worker w=s.worker;
-        if(w==null){
-            if(!Probe.acquireLiveEngine())return; // saved-file job wins until it yields
-            try{
-                long off=Math.max(0,inputTotal.getLong(t)/2L);
-                w=new Worker(s,off);s.worker=w;w.start();
-            }catch(Throwable e){Probe.releaseLiveEngine(true);s.fail("worker_start");return;}
+        Session s;Worker w;
+        synchronized(ROUTE_LOCK){
+            s=session;
+            if(s==null||engine.get(t)!=manager||!matchesTask(t,s))return;
+            // Route selection must precede active(): a failed previous generation
+            // must not prevent returning from an unsupported language.
+            s=selectRoute(s,LiveLanguage.normalize(language.get(t)));
+            if(s==null||!s.active())return;
+            if(pcm.length>MAX_BLOCK){s.fail("pcm_block_limit");return;}
+            w=s.worker;
+            if(w==null){
+                if(!Probe.acquireLiveEngine())return;
+                try{
+                    long off=Math.max(0,inputTotal.getLong(t)/2L);
+                    w=new Worker(s,off);s.worker=w;w.start();
+                }catch(Throwable e){Probe.releaseLiveEngine(true);s.fail("worker_start");return;}
+            }
         }
         if(w.offer(pcm))s.frames.incrementAndGet();
     }
@@ -274,7 +326,9 @@ final class LiveCaption {
             if(!(v instanceof View))return;
             Session s=session;
             boolean eligible=s!=null||(recordState==3&&pausedEligible);
-            String label=LiveCaptionStatus.label(recordState,eligible,s!=null&&s.oem,
+            String label=recordState==1&&s!=null&&!LiveLanguage.mandarin(s.route)&&!s.oem
+                ?"当前语言暂不支持离线转写"
+                :LiveCaptionStatus.label(recordState,eligible,s!=null&&s.oem,
                 s!=null&&s.shown,s!=null&&s.failed,PowerPolicy.allowed(),
                 s!=null&&s.engineStarted,s!=null&&s.engineReleased);
             STATUS.apply(a,(View)v,label);

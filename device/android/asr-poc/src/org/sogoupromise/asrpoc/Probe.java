@@ -145,7 +145,7 @@ public final class Probe implements IXposedHookLoadPackage {
     }
 
     public Probe() {
-        diagnostic("v0.19.6 entry constructed");
+        diagnostic("v0.19.7 entry constructed");
     }
 
     private static void diagnostic(String message) {
@@ -182,11 +182,11 @@ public final class Probe implements IXposedHookLoadPackage {
                         BlockDiagnostics.attach(a.getApplicationContext());
                         File dir = new File(a.getFilesDir(), "sogoupromise-asr-poc");
                         if (!dir.isDirectory() && !dir.mkdir()) throw new IOException("Cannot create probe directory");
-                        File marker = new File(dir, "ready-v196.txt");
+                        File marker = new File(dir, "ready-v197.txt");
                         if(READY_WRITTEN.compareAndSet(false,true)){
                             Thread t=new Thread(()->{
                                 try(FileOutputStream stream=new FileOutputStream(marker)){
-                                    stream.write(("v0.19.6 pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));
+                                    stream.write(("v0.19.7 pid="+android.os.Process.myPid()+"\n").getBytes("UTF-8"));
                                     diagnostic("launcher resumed; ready marker written");
                                 }catch(IOException e){READY_WRITTEN.set(false);diagnostic("Ready marker failed");}
                             },"SogouReadyMarker");t.setPriority(Thread.MIN_PRIORITY);t.start();
