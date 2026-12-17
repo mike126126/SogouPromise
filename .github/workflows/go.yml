@@ -1,10 +1,10 @@
 name: Go backend and agent checks
 on:
   push:
-    branches: [main, develop/backend, develop/pwa, develop/integration, develop/round3, release/0.14.11-preflight]
-    paths: ['server/**', 'device/agent/**', 'device/ui/**', 'device/timehelper/**', 'device/boot/**', 'device/installer/**', 'frontend/**', 'deploy/**', 'scripts/build-server.sh', 'scripts/pwa-browser-*', 'scripts/pwa-round3-*', 'scripts/pwa-sync-policy-*', 'scripts/test.sh', '.github/workflows/go.yml']
+    branches: [main, develop/backend, develop/pwa, develop/integration, develop/round3, develop/fnos, release/0.14.11-preflight]
+    paths: ['server/**', 'device/agent/**', 'device/ui/**', 'device/timehelper/**', 'device/boot/**', 'device/installer/**', 'frontend/**', 'deploy/**', 'scripts/build-server.sh', 'scripts/pwa-browser-*', 'scripts/pwa-round3-*', 'scripts/pwa-sync-policy-*', 'scripts/pwa-install-context-test.cjs', 'scripts/test.sh', '.github/workflows/go.yml']
   pull_request:
-    paths: ['server/**', 'device/agent/**', 'device/ui/**', 'device/timehelper/**', 'device/boot/**', 'device/installer/**', 'frontend/**', 'deploy/**', 'scripts/build-server.sh', 'scripts/pwa-browser-*', 'scripts/pwa-round3-*', 'scripts/pwa-sync-policy-*', 'scripts/test.sh', '.github/workflows/go.yml']
+    paths: ['server/**', 'device/agent/**', 'device/ui/**', 'device/timehelper/**', 'device/boot/**', 'device/installer/**', 'frontend/**', 'deploy/**', 'scripts/build-server.sh', 'scripts/pwa-browser-*', 'scripts/pwa-round3-*', 'scripts/pwa-sync-policy-*', 'scripts/pwa-install-context-test.cjs', 'scripts/test.sh', '.github/workflows/go.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -56,6 +56,7 @@ jobs:
           node --check frontend/app/providers.js
           node scripts/pwa-round3-summary-test.cjs
           node scripts/pwa-sync-policy-test.cjs
+          node scripts/pwa-install-context-test.cjs
           bash scripts/pwa-browser-smoke.sh
           (cd server && test "$(go run . --schema-version)" = 12)
           for file in device/installer/*.sh; do bash -n "$file"; done
