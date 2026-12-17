@@ -45,10 +45,7 @@ start_app() {
  # fnOS normally ships media tools; do not install system packages or fetch
  # executables at runtime. Fail explicitly if the required tools are absent.
  command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || { fail "系统缺少 ffmpeg 或 ffprobe，请检查飞牛系统媒体组件"; return 1; }
- [ -f "$CODEFILE" ] || { fail "安装授权码配置缺失"; return 1; }
- read -r SOGOU_FNOS_SETUP_CODE < "$CODEFILE"
- validate_code "$SOGOU_FNOS_SETUP_CODE" || return 1
- export SOGOU_FNOS_SETUP_CODE SOGOU_FNOS=1
+ export SOGOU_FNOS=1
  export TRIM_DATA_ACCESSIBLE_PATHS="${TRIM_DATA_ACCESSIBLE_PATHS:-}"
  # keep logs bounded across restarts; the service itself emits few messages
  if [ -f "$LOG" ] && [ "$(stat -c %s "$LOG")" -gt 1048576 ]; then mv -f "$LOG" "$LOG.previous"; fi

@@ -6,7 +6,6 @@ cd "$ROOT"
 work="$(mktemp -d)"
 export TRIM_APPDEST="$work/target" TRIM_PKGETC="$work/etc" TRIM_PKGVAR="$work/var"
 export TRIM_DATA_ACCESSIBLE_PATHS="$work/recordings"
-export wizard_setup_code=0123456789abcdef0123456789abcdef
 export wizard_port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 cmd="$ROOT/deploy/fnos/package/cmd"
 trap '"$cmd/main" stop || true; rm -rf -- "$work"' EXIT

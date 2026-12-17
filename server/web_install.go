@@ -2,7 +2,6 @@ package main
 
 import (
  "context"
- "crypto/subtle"
  "database/sql"
  "errors"
  "fmt"
@@ -172,13 +171,15 @@ func serveSetupAsset(w http.ResponseWriter,r *http.Request){
 }
 func(t *webRuntime) createAdmin(w http.ResponseWriter,r *http.Request,origin string){
  if r.Method!="POST"||r.Header.Get("Origin")!=origin{http.Error(w,"origin or method rejected",403);return}
+ // A fresh NAS is initialized locally, never through a public reverse proxy.
+ if fnosStorageEnabled()&&!strings.HasPrefix(origin,"http://"){http.Error(w,"请先在局域网通过 NAS IP 和端口完成首次初始化",403);return}
  if !t.gate.TryLock(){http.Error(w,"installation busy; retry",409);return};defer t.gate.Unlock()
  if t.handler!=nil{http.Error(w,"installation already completed",409);return}
- var req struct{loginRequest;SetupCode string `json:"setup_code,omitempty"`}
+ var req loginRequest
  if readJSON(w,r,&req)!=nil||!validPassword(req.Password)||strings.ContainsAny(req.Password,"\r\n\x00")||strings.TrimSpace(req.Username)!=req.Username||len(req.Username)==0||len(req.Username)>64||strings.ContainsAny(req.Username,"\r\n\x00"){
   http.Error(w,"invalid administrator name or password (12–128 bytes, upper/lowercase, digit and symbol)",400);return
  }
- if fnosStorageEnabled(){code:=fnosSetupCode();if !validHex(code,16)||subtle.ConstantTimeCompare([]byte(code),[]byte(req.SetupCode))!=1{http.Error(w,"安装授权码错误，请查看飞牛安装向导",403);return}}
+
  h,e:=newWebProduction(t.s,origin);if e!=nil{http.Error(w,"invalid origin",400);return}
  salt,e:=randomHex(16);if e!=nil{http.Error(w,"initialization failed",500);return}
  hash,e:=passwordHash(req.Password,salt);if e!=nil{http.Error(w,"initialization failed",500);return}

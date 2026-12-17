@@ -3,4 +3,4 @@ set -eu
 source "$(dirname "$0")/common"
 ensure_user
 # fnOS owns start-after-upgrade. Do not recreate database or overwrite settings.
-[ -f "$PORTFILE" ] && [ -f "$CODEFILE" ] || { fail "旧版配置缺失，拒绝初始化空实例"; exit 1; }
+[ -f "$PORTFILE" ] || { fail "旧版配置缺失，拒绝初始化空实例"; exit 1; }

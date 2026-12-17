@@ -6,7 +6,6 @@ import (
  "net"
  "net/http"
  "net/url"
- "os"
  "strconv"
  "strings"
  "time"
@@ -60,7 +59,6 @@ func (a *api) sessionHash(r *http.Request,token string)string{
  return hashHex([]byte(token))
 }
 func (a *api) sessionDuration(r *http.Request)time.Duration{if a.lanHTTP(r){return 12*time.Hour};return sessionLifetime}
-func fnosSetupCode() string {return os.Getenv("SOGOU_FNOS_SETUP_CODE")}
 func fnosContext(r *http.Request,origin string)*http.Request{return r.WithContext(context.WithValue(r.Context(),fnosOriginKey{},origin))}
 
 func fnosLocalHealthHost(r *http.Request) bool {

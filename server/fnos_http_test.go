@@ -14,8 +14,6 @@ import (
 
 func TestFNOSHTTPTransport(t *testing.T){
  t.Setenv("SOGOU_FNOS","1")
- code:=strings.Repeat("a",32)
- t.Setenv("SOGOU_FNOS_SETUP_CODE",code)
  s,e:=openWebStore(filepath.Join(t.TempDir(),"data"));if e!=nil{t.Fatal(e)}
  defer s.close()
  s.storage,e=storagePolicyFromEnv();if e!=nil{t.Fatal(e)}
@@ -41,10 +39,11 @@ func TestFNOSHTTPTransport(t *testing.T){
  for _,v:=range []struct{origin,peer,scheme string}{
   {"http://attacker.example:18888",private,""},{lan,"198.51.100.7:12345",""},{https,private,"https"},{lan,private,"http"},
  }{if w:=req("GET",v.origin,"/v1/setup/status",v.peer,v.scheme,"",nil,nil,"");w.Code!=400{t.Fatalf("unsafe origin accepted: %+v: %d",v,w.Code)}}
- data:=map[string]string{"username":testUser,"password":testPass,"setup_code":"wrong"}
- if w:=req("POST",lan,"/v1/setup/admin",private,"",lan,data,nil,"");w.Code!=403{t.Fatalf("wrong setup code: %d",w.Code)}
- data["setup_code"]=code
+ data:=map[string]string{"username":testUser,"password":testPass}
+ if w:=req("POST",https,"/v1/setup/admin",proxy,"https",https,data,nil,"");w.Code!=403{t.Fatalf("public setup accepted: %d",w.Code)}
+ if w:=req("POST",lan,"/v1/setup/admin",private,"","http://evil.example",data,nil,"");w.Code!=403{t.Fatalf("cross-origin setup accepted: %d",w.Code)}
  if w:=req("POST",lan,"/v1/setup/admin",private,"",lan,data,nil,"");w.Code!=200{t.Fatalf("setup failed: %d %s",w.Code,w.Body.String())}
+ if w:=req("POST",lan,"/v1/setup/admin",private,"",lan,data,nil,"");w.Code!=409{t.Fatalf("reinitialization accepted: %d",w.Code)}
  login:=loginRequest{testUser,testPass}
  w:=req("POST",lan,"/v1/admin/login",private,"",lan,login,nil,"")
  if w.Code!=200||len(w.Result().Cookies())!=1{t.Fatalf("LAN login: %d %s",w.Code,w.Body.String())}
