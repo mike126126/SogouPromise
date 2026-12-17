@@ -67,7 +67,7 @@ func(a *api)pollPair(w http.ResponseWriter,r *http.Request){
 }
 func(a *api)approvePair(w http.ResponseWriter,r *http.Request){
  if r.Method!="POST"{http.Error(w,"method not allowed",405);return}
- if r.Header.Get("Origin")!=a.origin{http.Error(w,"origin rejected",403);return}
+ if r.Header.Get("Origin")!=a.requestOrigin(r){http.Error(w,"origin rejected",403);return}
  var d pairDescriptor
  if readJSON(w,r,&d)!=nil||d.Version!=2||!validDescriptor(d){http.Error(w,"invalid E1P2 pairing code",400);return}
  a.s.mu.Lock();defer a.s.mu.Unlock()
@@ -87,7 +87,7 @@ func(a *api)approvePair(w http.ResponseWriter,r *http.Request){
  if e!=nil&&!errors.Is(e,sql.ErrNoRows){fail();return}
  expiry:=now+180;if exp<expiry{expiry=exp}
  grant,e:=randomHex(32);if e!=nil{fail();return}
- env,e:=sealPair(d,pairPayload{a.origin,grant,d.Device,d.Nonce,expiry});if e!=nil{http.Error(w,"invalid pairing key",400);return}
+ env,e:=sealPair(d,pairPayload{a.requestOrigin(r),grant,d.Device,d.Nonce,expiry});if e!=nil{http.Error(w,"invalid pairing key",400);return}
  raw,e:=json.Marshal(env);if e!=nil{fail();return}
  if _,e=tx.Exec("DELETE FROM pair_grants WHERE expires<=?",now);e!=nil{fail();return}
  if _,e=tx.Exec("INSERT INTO pair_grants(grant_hash,device_id,nonce,expires) VALUES(?,?,?,?)",hashHex([]byte(grant)),d.Device,d.Nonce,expiry);e!=nil{fail();return}

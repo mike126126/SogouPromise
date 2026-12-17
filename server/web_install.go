@@ -2,6 +2,7 @@ package main
 
 import (
  "context"
+ "crypto/subtle"
  "database/sql"
  "errors"
  "fmt"
@@ -62,6 +63,7 @@ func openWebStore(dir string)(*store,error){
 
 func newWebRuntime(s *store,expected string)(*webRuntime,error){
  t:=&webRuntime{s:s,expectedOrigin:expected}
+ if fnosStorageEnabled()&&expected!=""{return nil,errors.New("NAS uses request origin, omit --origin")}
  if expected!=""{if _,e:=newProduction(s,expected,true);e!=nil{return nil,e}}
  var origin string
  e:=s.db.QueryRow("SELECT origin FROM web_install WHERE id=1").Scan(&origin)
@@ -74,7 +76,7 @@ func newWebRuntime(s *store,expected string)(*webRuntime,error){
  if e!=nil{return nil,e}
  if admins!=1{return nil,errors.New("installed instance has no administrator; restore backup")}
  if expected!=""&&expected!=origin{return nil,errors.New("saved origin differs from requested origin")}
- h,e:=newProduction(s,origin,true);if e!=nil{return nil,e}
+ h,e:=newWebProduction(s,origin);if e!=nil{return nil,e}
  t.handler=h
  t.cfg,e=loadWebProviders(s);if e!=nil{return nil,e}
  s.phaseB,e=t.cfg.stage(s);if e!=nil{return nil,e}
@@ -99,9 +101,16 @@ func(t *webRuntime) ServeHTTP(w http.ResponseWriter,r *http.Request){
  webHeaders(w)
  // The public HTTPS origin is supplied only by a trusted local reverse proxy.
  // No forwarded-host header is trusted. Installation requires exact Origin.
- if !trustedHTTPSProxy(r){http.Error(w,"HTTPS reverse proxy required",400);return}
- origin:="https://"+r.Host
- if !validOrigin(origin)||r.Host!=strings.ToLower(r.Host)||strings.ContainsAny(r.Host,"/\\@?#%"){http.Error(w,"invalid host",400);return}
+ var origin string
+ if fnosStorageEnabled(){
+  var e error;origin,e=fnosRequestOrigin(r);if e!=nil{http.Error(w,e.Error(),400);return}
+  r=fnosContext(r,origin)
+  if strings.HasPrefix(origin,"http://"){w.Header().Del("Strict-Transport-Security")}
+ }else{
+  if !trustedHTTPSProxy(r){http.Error(w,"HTTPS reverse proxy required",400);return}
+  origin="https://"+r.Host
+ }
+ if (!fnosStorageEnabled()&&!validOrigin(origin))||r.Host!=strings.ToLower(r.Host)||strings.ContainsAny(r.Host,"/\\@?#%"){http.Error(w,"invalid host",400);return}
  if t.expectedOrigin!=""&&origin!=t.expectedOrigin{http.Error(w,"host rejected",400);return}
  // Config mutations and setup use their own exclusive gate. Other requests
  // and workers hold a shared lease so a live client is never replaced mid-use.
@@ -110,7 +119,7 @@ func(t *webRuntime) ServeHTTP(w http.ResponseWriter,r *http.Request){
  // The signed Tencent audio route snapshots its reader under the store
  // mutex and can stream without holding the configuration gate.
  if r.URL.Path=="/v1/asr/audio"{
-  t.gate.RLock();allowed:=t.handler!=nil&&t.handler.api.origin==origin;t.gate.RUnlock()
+  t.gate.RLock();allowed:=t.handler!=nil&&strings.HasPrefix(origin,"https://")&&(t.handler.api.nas||t.handler.api.origin==origin);t.gate.RUnlock()
   if !allowed{http.Error(w,"host rejected",400);return};t.serveASRAudio(w,r);return
  }
  t.gate.RLock();defer t.gate.RUnlock()
@@ -123,14 +132,14 @@ func(t *webRuntime) ServeHTTP(w http.ResponseWriter,r *http.Request){
    if r.Method=="GET"{
     t.s.mu.Lock();v,e:=t.s.storageSnapshot();t.s.mu.Unlock()
     if e!=nil{http.Error(w,"storage check failed",503);return}
-    writeJSON(w,map[string]any{"origin":origin,"ready":v.DBFree>v.Reserve,"database":"SQLite WAL","free_bytes":v.DBFree});return
+    writeJSON(w,map[string]any{"origin":origin,"ready":v.DBFree>v.Reserve,"database":"SQLite WAL","free_bytes":v.DBFree,"fnos":fnosStorageEnabled()});return
    }
   }
   http.Error(w,"installation required",503);return
  }
- if origin!=t.handler.api.origin{http.Error(w,"host rejected",400);return}
+ if !t.handler.api.nas&&origin!=t.handler.api.origin{http.Error(w,"host rejected",400);return}
  switch r.URL.Path{
- case "/v1/device/live-asr":t.liveASR(w,r);return
+ case "/v1/device/live-asr":if strings.HasPrefix(origin,"http://"){http.Error(w,"HTTPS required",403);return};t.liveASR(w,r);return
  case "/setup","/setup.js","/setup.css","/providers.js","/providers.css","/logo.webp","/icon-192.png":
   if r.Method=="GET"||r.Method=="HEAD"{serveSetupAsset(w,r);return}
  case "/v1/setup/status":
@@ -157,11 +166,12 @@ func(t *webRuntime) createAdmin(w http.ResponseWriter,r *http.Request,origin str
  if r.Method!="POST"||r.Header.Get("Origin")!=origin{http.Error(w,"origin or method rejected",403);return}
  if !t.gate.TryLock(){http.Error(w,"installation busy; retry",409);return};defer t.gate.Unlock()
  if t.handler!=nil{http.Error(w,"installation already completed",409);return}
- var req loginRequest
+ var req struct{loginRequest;SetupCode string `json:"setup_code,omitempty"`}
  if readJSON(w,r,&req)!=nil||!validPassword(req.Password)||strings.ContainsAny(req.Password,"\r\n\x00")||strings.TrimSpace(req.Username)!=req.Username||len(req.Username)==0||len(req.Username)>64||strings.ContainsAny(req.Username,"\r\n\x00"){
   http.Error(w,"invalid administrator name or password (12–128 bytes, upper/lowercase, digit and symbol)",400);return
  }
- h,e:=newProduction(t.s,origin,true);if e!=nil{http.Error(w,"invalid origin",400);return}
+ if fnosStorageEnabled(){code:=fnosSetupCode();if !validHex(code,16)||subtle.ConstantTimeCompare([]byte(code),[]byte(req.SetupCode))!=1{http.Error(w,"安装授权码错误，请查看飞牛安装向导",403);return}}
+ h,e:=newWebProduction(t.s,origin);if e!=nil{http.Error(w,"invalid origin",400);return}
  salt,e:=randomHex(16);if e!=nil{http.Error(w,"initialization failed",500);return}
  hash,e:=passwordHash(req.Password,salt);if e!=nil{http.Error(w,"initialization failed",500);return}
  s:=t.s;s.mu.Lock();defer s.mu.Unlock()
@@ -200,7 +210,9 @@ func runWebInstall(dir,origin,listen string,out io.Writer)error{
   dir=filepath.Join(filepath.Dir(exe),".sogoupromise-data")
  }
  host,_,e:=net.SplitHostPort(listen)
- if e!=nil||!net.ParseIP(host).IsLoopback(){return errors.New("web installation listener must be loopback")}
+ if e!=nil||net.ParseIP(host)==nil{return errors.New("explicit IP listener required")}
+ if !fnosStorageEnabled()&&!net.ParseIP(host).IsLoopback(){return errors.New("web installation listener must be loopback")}
+ if fnosStorageEnabled()&&host!="0.0.0.0"&&!net.ParseIP(host).IsPrivate(){return errors.New("NAS listener must be private IP or 0.0.0.0")}
  s,e:=openWebStore(dir);if e!=nil{return e};defer s.close()
  if e=s.assertWAL();e!=nil{return e}
  s.storage,e=storagePolicyFromEnv();if e!=nil{return e}

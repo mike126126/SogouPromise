@@ -98,9 +98,9 @@ func(p *pwaFixture)logout(w http.ResponseWriter,r *http.Request){
  if r.Method!="POST"{http.Error(w,"method rejected",405);return}
  a.s.mu.Lock();defer a.s.mu.Unlock()
  if !a.adminOK(r,true){http.Error(w,"login required",403);return}
- c,_:=r.Cookie("__Host-e1_session")
- if _,e:=a.s.db.Exec("DELETE FROM sessions WHERE token_hash=?",hashHex([]byte(c.Value)));e!=nil{http.Error(w,"database unavailable",500);return}
- http.SetCookie(w,&http.Cookie{Name:"__Host-e1_session",Value:"",Path:"/",Secure:true,HttpOnly:true,SameSite:http.SameSiteStrictMode,MaxAge:-1});writeJSON(w,map[string]bool{"logged_out":true})
+ c,_:=r.Cookie(a.cookieName(r))
+ if _,e:=a.s.db.Exec("DELETE FROM sessions WHERE token_hash=?",a.sessionHash(r,c.Value));e!=nil{http.Error(w,"database unavailable",500);return}
+ http.SetCookie(w,&http.Cookie{Name:a.cookieName(r),Value:"",Path:"/",Secure:!a.lanHTTP(r),HttpOnly:true,SameSite:http.SameSiteStrictMode,MaxAge:-1});writeJSON(w,map[string]bool{"logged_out":true})
 }
 // Browser uses same-origin authenticated v2 approval. Compact descriptor conversion
 // is also available from QR image decoding; the decoded payload is never cached.

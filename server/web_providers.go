@@ -27,6 +27,7 @@ type webProviderConfig struct{
  Access,Secret,Bucket,Prefix,Physical,Endpoint string
  AIKey,ASR,Proofread,Summary string
  TencentID,TencentKey string
+ TencentOrigin string
  LiveEnabled bool
 }
 func webKey(s *store,create bool)([]byte,error){
@@ -130,7 +131,7 @@ func(c webProviderConfig) stage(s *store)(*stageB,error){
   if !validSecret(c.AIKey)||!supportedASR(c.ASR)||!validModel(c.Proofread)||!validModel(c.Summary){return nil,errors.New("invalid AI settings")}
   b.ai=&siliconClient{key:c.AIKey,asrModel:c.ASR,chatModel:c.Proofread,http:providerClient(),base:"https://api.siliconflow.cn/v1"}
   b.asrModel=c.ASR;b.chatModel=c.Proofread;b.summaryModel=c.Summary
-  if c.ASR==tencentModel&&(!validSecret(c.TencentID)||!validSecret(c.TencentKey)){return nil,errors.New("腾讯云密钥缺失")};if validSecret(c.TencentID)&&validSecret(c.TencentKey){var origin string;if e=s.db.QueryRow("SELECT origin FROM web_install WHERE id=1").Scan(&origin);e!=nil{return nil,e};b.tencent=&tencentASR{c.TencentID,c.TencentKey,origin,providerClient()}}
+  if c.ASR==tencentModel&&(!validSecret(c.TencentID)||!validSecret(c.TencentKey)){return nil,errors.New("腾讯云密钥缺失")};if validSecret(c.TencentID)&&validSecret(c.TencentKey){var origin string;if fnosStorageEnabled(){origin=c.TencentOrigin;if !validOrigin(origin){return nil,errors.New("腾讯云录音识别需要可信 HTTPS 地址")}}else if e=s.db.QueryRow("SELECT origin FROM web_install WHERE id=1").Scan(&origin);e!=nil{return nil,e};b.tencent=&tencentASR{c.TencentID,c.TencentKey,origin,providerClient()}}
  }
  return b,nil
 }
@@ -237,7 +238,7 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
  if r.Header.Get("Origin")!=origin{http.Error(w,"origin rejected",403);return}
  if !t.configMu.TryLock(){http.Error(w,"configuration test already running",409);return};defer t.configMu.Unlock()
  t.gate.RLock()
- if t.handler==nil||t.handler.api.origin!=origin{t.gate.RUnlock();http.Error(w,"administrator required",403);return}
+ if t.handler==nil||(!t.handler.api.nas&&t.handler.api.origin!=origin){t.gate.RUnlock();http.Error(w,"administrator required",403);return}
  t.s.mu.Lock();ok:=t.handler.api.adminOK(r,true);t.s.mu.Unlock()
  c:=t.cfg;t.gate.RUnlock()
  if !ok{http.Error(w,"administrator required",403);return}
@@ -267,7 +268,7 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
   if e:=prepareStorage(ctx,t.s,&dest,v,!testOnly);e!=nil{http.Error(w,e.Error(),422);return}
   if !updateHome&&(dest.target()==c.target()||sameStorage(dest,c)){http.Error(w,"不能选择同一个本地存储或目标",409);return}
   if testOnly{writeJSON(w,map[string]any{"verified":true});return}
-  if updateHome{dest.Secondary=c.Secondary;dest.TencentID=c.TencentID;dest.TencentKey=c.TencentKey;dest.LiveEnabled=c.LiveEnabled;c=dest}else{c.Secondary=&dest}
+  if updateHome{dest.Secondary=c.Secondary;dest.TencentID=c.TencentID;dest.TencentKey=c.TencentKey;dest.TencentOrigin=c.TencentOrigin;dest.LiveEnabled=c.LiveEnabled;c=dest}else{c.Secondary=&dest}
  case "sync_policy":
   t.s.mu.Lock();defer t.s.mu.Unlock();if !t.handler.api.adminOK(r,true){http.Error(w,"administrator required",403);return};if _,e:=t.s.db.Exec("INSERT INTO sync_settings(id,backup_original) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET backup_original=excluded.backup_original",v.BackupOriginal);e!=nil{http.Error(w,"无法保存同步策略",500);return};t.writeProviderStatus(w);return
  case "storage_switch","storage_disable_secondary":
@@ -290,6 +291,7 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
   if v.Action=="ai_models"{writeJSON(w,map[string]any{"chat":chat,"asr":asr});return}
   if e=validateAICatalog(v,asr,chat);e!=nil{http.Error(w,e.Error(),400);return}
   if v.TencentID!=""{c.TencentID=v.TencentID};if v.TencentKey!=""{c.TencentKey=v.TencentKey};if v.ASR==tencentModel&&(!validSecret(c.TencentID)||!validSecret(c.TencentKey)){http.Error(w,"请填写腾讯云 SecretId 和 SecretKey",400);return};c.LiveEnabled=v.LiveEnabled
+  if fnosStorageEnabled()&&validSecret(c.TencentID)&&validSecret(c.TencentKey){if strings.HasPrefix(origin,"https://"){c.TencentOrigin=origin};if !validOrigin(c.TencentOrigin){http.Error(w,"腾讯云文件识别需要先通过可信 HTTPS 地址配置",422);return}}
   c.ASR=v.ASR;c.Proofread=unifiedTextModel(v);c.Summary=c.Proofread
  default:http.Error(w,"unknown action",400);return
  }
@@ -320,7 +322,7 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
   }
   var deletes int
   if e=s.db.QueryRow("SELECT count(*) FROM remote_assets a JOIN record_library l USING(device_id,record_id) WHERE l.cloud_deleted<>0 AND a.state<>'deleted'").Scan(&deletes);e!=nil||deletes>0{http.Error(w,"尚有待删除文件，暂不可停用副存储",409);return}
-  if a.target!=c.target(){v:=*c.Secondary;v.AIKey=c.AIKey;v.ASR=c.ASR;v.Proofread=c.Proofread;v.Summary=c.Summary;v.TencentID=c.TencentID;v.TencentKey=c.TencentKey;v.LiveEnabled=c.LiveEnabled;c=v}
+  if a.target!=c.target(){v:=*c.Secondary;v.AIKey=c.AIKey;v.ASR=c.ASR;v.Proofread=c.Proofread;v.Summary=c.Summary;v.TencentID=c.TencentID;v.TencentKey=c.TencentKey;v.TencentOrigin=c.TencentOrigin;v.LiveEnabled=c.LiveEnabled;c=v}
   c.Secondary=nil
  }
  b,e:=c.stage(s);if e!=nil{http.Error(w,"invalid provider settings",400);return}

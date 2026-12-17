@@ -13,6 +13,7 @@ type api struct {
  origin string
  maxUploadBytes int64
  production bool
+ nas bool
  loginMu sync.Mutex
  loginFailures int
  loginUntil time.Time
@@ -31,7 +32,7 @@ func writeJSON(w http.ResponseWriter,v any){w.Header().Set("Content-Type","appli
 func(a *api)ServeHTTP(w http.ResponseWriter,r *http.Request){
  w.Header().Set("Cache-Control","no-store")
  w.Header().Set("X-Content-Type-Options","nosniff")
- if r.TLS==nil{http.Error(w,"HTTPS required",400);return}
+ if r.TLS==nil&&!a.lanHTTP(r){http.Error(w,"HTTPS required",400);return}
  switch r.URL.Path{
  case "/v1/admin/login":a.login(w,r)
  case "/v1/admin/pair/grant":a.grant(w,r)

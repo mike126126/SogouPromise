@@ -75,11 +75,17 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 	w.Header().Set("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
-	if r.Host != p.host {
+	if (!p.api.nas && r.Host != p.host) || (p.api.nas && p.api.requestOrigin(r) == "") {
 		http.Error(w, "host rejected", 400)
 		return
 	}
-	if r.TLS == nil {
+	if p.api.lanHTTP(r) {
+		w.Header().Del("Strict-Transport-Security")
+		if strings.HasPrefix(r.URL.Path, "/v2/") || strings.HasPrefix(r.URL.Path, "/v3/") || strings.HasPrefix(r.URL.Path, "/v1/uploads/") || strings.HasPrefix(r.URL.Path, "/v1/devices/") || strings.HasPrefix(r.URL.Path, "/v1/admin/pair/") {
+			http.Error(w, "录音笔连接需要 HTTPS 安全地址", http.StatusForbidden)
+			return
+		}
+	} else if r.TLS == nil {
 		if !p.proxy || !trustedHTTPSProxy(r) {
 			http.Error(w, "HTTPS required", 400)
 			return
@@ -97,7 +103,7 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/admin/") || r.URL.Path == "/v2/admin/pair/approve" {
-		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Origin") != p.api.origin {
+		if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Origin") != p.api.requestOrigin(r) {
 			http.Error(w, "origin rejected", 403)
 			return
 		}
@@ -180,10 +186,10 @@ func (a *api) session(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "login required", 401)
 		return
 	}
-	c, _ := r.Cookie("__Host-e1_session")
+	c, _ := r.Cookie(a.cookieName(r))
 	csrf := sessionCSRF(c.Value)
 	var h, username string
-	if err := a.s.db.QueryRow("SELECT csrf_hash FROM sessions WHERE token_hash=?", hashHex([]byte(c.Value))).Scan(&h); err != nil || !eqPair(h, hashHex([]byte(csrf))) {
+	if err := a.s.db.QueryRow("SELECT csrf_hash FROM sessions WHERE token_hash=?", a.sessionHash(r, c.Value)).Scan(&h); err != nil || !eqPair(h, hashHex([]byte(csrf))) {
 		http.Error(w, "session requires login again", 401)
 		return
 	}
@@ -193,8 +199,8 @@ func (a *api) session(w http.ResponseWriter, r *http.Request) {
 	}
 	// Renew only a still-valid session; never recreate a deleted or expired token.
 	now := time.Now()
-	exp := now.Add(sessionLifetime)
-	result, err := a.s.db.Exec("UPDATE sessions SET expires=? WHERE token_hash=? AND expires>?", exp.Unix(), hashHex([]byte(c.Value)), now.Unix())
+	exp := now.Add(a.sessionDuration(r))
+	result, err := a.s.db.Exec("UPDATE sessions SET expires=? WHERE token_hash=? AND expires>?", exp.Unix(), a.sessionHash(r, c.Value), now.Unix())
 	if err != nil {
 		http.Error(w, "session renewal unavailable", 503)
 		return
@@ -203,7 +209,7 @@ func (a *api) session(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "login required", 401)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: "__Host-e1_session", Value: c.Value, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: exp})
+	http.SetCookie(w, &http.Cookie{Name: a.cookieName(r), Value: c.Value, Path: "/", Secure: !a.lanHTTP(r), HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: exp})
 	writeJSON(w, map[string]string{"username": username, "csrf_token": csrf})
 }
 

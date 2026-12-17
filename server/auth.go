@@ -54,7 +54,7 @@ func(s *store)checkPassword(username,password string)bool{
 type loginRequest struct{Username string `json:"username"`; Password string `json:"password"`}
 func(a *api)login(w http.ResponseWriter,r *http.Request){
  if r.Method!="POST"{http.Error(w,"method not allowed",405);return}
- if o:=r.Header.Get("Origin");o!=""&&o!=a.origin{http.Error(w,"origin rejected",403);return}
+ if o:=r.Header.Get("Origin");o!=""&&o!=a.requestOrigin(r){http.Error(w,"origin rejected",403);return}
  var req loginRequest
  if readJSON(w,r,&req)!=nil{http.Error(w,"invalid login",400);return}
  // Globally bounded login attempts suit a single-admin preview; no user-registration endpoint.
@@ -67,19 +67,19 @@ func(a *api)login(w http.ResponseWriter,r *http.Request){
  token,e:=randomHex(32);if e!=nil{http.Error(w,"session failed",500);return}
  csrf,e:=randomHex(32);if e!=nil{http.Error(w,"session failed",500);return}
  if a.production{csrf=sessionCSRF(token)}
- exp:=now.Add(sessionLifetime)
+ exp:=now.Add(a.sessionDuration(r))
  if _,e=a.s.db.Exec("DELETE FROM sessions WHERE expires<=?",now.Unix());e!=nil{http.Error(w,"session failed",500);return}
- if _,e=a.s.db.Exec("INSERT INTO sessions(token_hash,csrf_hash,expires) VALUES(?,?,?)",hashHex([]byte(token)),hashHex([]byte(csrf)),exp.Unix());e!=nil{http.Error(w,"session failed",500);return}
+ if _,e=a.s.db.Exec("INSERT INTO sessions(token_hash,csrf_hash,expires) VALUES(?,?,?)",a.sessionHash(r,token),hashHex([]byte(csrf)),exp.Unix());e!=nil{http.Error(w,"session failed",500);return}
  a.loginFailures=0
- http.SetCookie(w,&http.Cookie{Name:"__Host-e1_session",Value:token,Path:"/",Secure:true,HttpOnly:true,SameSite:http.SameSiteStrictMode,Expires:exp})
+ http.SetCookie(w,&http.Cookie{Name:a.cookieName(r),Value:token,Path:"/",Secure:!a.lanHTTP(r),HttpOnly:true,SameSite:http.SameSiteStrictMode,Expires:exp})
  writeJSON(w,map[string]string{"csrf_token":csrf})
 }
 func(a *api)adminOK(r *http.Request,mutate bool)bool{
- c,e:=r.Cookie("__Host-e1_session");if e!=nil||!validHex(c.Value,32){return false}
+ c,e:=r.Cookie(a.cookieName(r));if e!=nil||!validHex(c.Value,32){return false}
  var csrf string;var expiry int64
- if e=a.s.db.QueryRow("SELECT csrf_hash,expires FROM sessions WHERE token_hash=?",hashHex([]byte(c.Value))).Scan(&csrf,&expiry);e!=nil||expiry<=time.Now().Unix(){return false}
+ if e=a.s.db.QueryRow("SELECT csrf_hash,expires FROM sessions WHERE token_hash=?",a.sessionHash(r,c.Value)).Scan(&csrf,&expiry);e!=nil||expiry<=time.Now().Unix(){return false}
  if mutate{
-  if o:=r.Header.Get("Origin");o!=""&&o!=a.origin{return false}
+  if o:=r.Header.Get("Origin");o!=""&&o!=a.requestOrigin(r){return false}
   v:=r.Header.Get("X-CSRF-Token");if !validHex(v,32)||subtle.ConstantTimeCompare([]byte(hashHex([]byte(v))),[]byte(csrf))!=1{return false}
  }
  return true
@@ -103,7 +103,7 @@ func(a *api)grant(w http.ResponseWriter,r *http.Request){
  if e!=nil&&!errors.Is(e,sql.ErrNoRows){http.Error(w,"database unavailable",500);return}
  grant,e:=randomHex(32);if e!=nil{http.Error(w,"grant failed",500);return}
  expiry:=time.Now().Add(3*time.Minute).Unix()
- p:=pairPayload{a.origin,grant,d.Device,d.Nonce,expiry}
+ p:=pairPayload{a.requestOrigin(r),grant,d.Device,d.Nonce,expiry}
  env,e:=sealPair(d,p);if e!=nil{http.Error(w,"invalid pairing key",400);return}
  if _,e=a.s.db.Exec("DELETE FROM pair_grants WHERE expires<=?",time.Now().Unix());e!=nil{http.Error(w,"grant failed",500);return}
  if _,e=a.s.db.Exec("INSERT INTO pair_grants(grant_hash,device_id,nonce,expires) VALUES(?,?,?,?)",hashHex([]byte(grant)),d.Device,d.Nonce,expiry);e!=nil{http.Error(w,"grant failed",500);return}
