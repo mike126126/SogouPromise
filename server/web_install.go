@@ -139,7 +139,7 @@ func(t *webRuntime) ServeHTTP(w http.ResponseWriter,r *http.Request){
    if r.Method=="GET"{
     t.s.mu.Lock();v,e:=t.s.storageSnapshot();t.s.mu.Unlock()
     if e!=nil{http.Error(w,"storage check failed",503);return}
-    writeJSON(w,map[string]any{"origin":origin,"ready":v.DBFree>v.Reserve,"database":"SQLite WAL","free_bytes":v.DBFree,"fnos":fnosStorageEnabled()});return
+    writeJSON(w,map[string]any{"origin":origin,"ready":v.DBFree>v.Reserve&&v.dbInodesOK,"database":"SQLite WAL","free_bytes":v.DBFree,"reserve_bytes":v.Reserve,"database_inodes_ok":v.dbInodesOK,"fnos":fnosStorageEnabled()});return
    }
   }
   http.Error(w,"installation required",503);return
@@ -184,7 +184,9 @@ func(t *webRuntime) createAdmin(w http.ResponseWriter,r *http.Request,origin str
  salt,e:=randomHex(16);if e!=nil{http.Error(w,"initialization failed",500);return}
  hash,e:=passwordHash(req.Password,salt);if e!=nil{http.Error(w,"initialization failed",500);return}
  s:=t.s;s.mu.Lock();defer s.mu.Unlock()
- if e=s.dbWriteBudget();e!=nil{http.Error(w,"insufficient database storage",507);return}
+ if e=s.dbWriteBudget();e!=nil{
+  if isDiskPressure(e){http.Error(w,"数据库存储空间不足：请检查应用所在存储空间的剩余容量及文件系统状态（保留至少 512 MiB，或部署配置指定的容量）",507)}else{http.Error(w,"无法读取数据库存储状态，请检查应用目录权限及磁盘状态",503)};return
+ }
  tx,e:=s.db.Begin();if e!=nil{http.Error(w,"initialization failed",500);return};defer tx.Rollback()
  if _,e=tx.Exec("INSERT INTO admin(id,username,salt,password_hash) VALUES(1,?,?,?)",req.Username,salt,hash);e!=nil{http.Error(w,"administrator already exists or initialization failed",409);return}
  if _,e=tx.Exec("INSERT INTO web_install(id,origin) VALUES(1,?)",origin);e!=nil{http.Error(w,"initialization failed",500);return}

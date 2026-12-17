@@ -80,10 +80,7 @@ func localAudioSpace(r *os.Root) (diskSpace, error) {
 	if e = syscall.Fstatfs(int(f.Fd()), &st); e != nil {
 		return diskSpace{}, e
 	}
-	if st.Bsize <= 0 || st.Bavail > st.Blocks {
-		return diskSpace{}, errors.New("invalid local filesystem")
-	}
-	return diskSpace{free: spaceBytes(st.Bavail, uint64(st.Bsize)), total: spaceBytes(st.Blocks, uint64(st.Bsize)), inodes: st.Ffree}, nil
+	return diskSpaceFromStatfs(st)
 }
 
 func syncAudioDir(r *os.Root) error {

@@ -32,6 +32,7 @@ type storageView struct{
  Total int64 `json:"object_volume_total_bytes"`
  State string `json:"state"`
  inodesOK bool
+ dbInodesOK bool
  UnknownFiles int `json:"unknown_files"`
  OrphanObjects int `json:"orphan_objects"`
 }
@@ -43,9 +44,19 @@ func spaceBytes(n,block uint64)int64{if block==0||n>uint64(math.MaxInt64)/block{
 func statSpace(path string)(diskSpace,error){
  var st syscall.Statfs_t
  if e:=syscall.Statfs(path,&st);e!=nil{return diskSpace{},e}
+ return diskSpaceFromStatfs(st)
+}
+// Btrfs allocates inodes dynamically and does not report a fixed inode pool.
+// The zero/zero pair is "not reported", not inode exhaustion. Keep the
+// byte reserve and actual filesystem write errors authoritative in that case.
+// On filesystems reporting a finite inode pool, zero free inodes still blocks writes.
+func diskSpaceFromStatfs(st syscall.Statfs_t)(diskSpace,error){
  if st.Bsize<=0||st.Bavail>st.Blocks{return diskSpace{},errors.New("invalid filesystem statistics")}
+ inodes:=st.Ffree
+ const btrfsMagic=0x9123683e
+ if uint64(st.Type)==btrfsMagic&&st.Files==0&&st.Ffree==0{inodes=^uint64(0)}
  bytes:=func(n uint64)int64{return spaceBytes(n,uint64(st.Bsize))}
- return diskSpace{bytes(st.Bavail),bytes(st.Blocks),st.Ffree},nil
+ return diskSpace{bytes(st.Bavail),bytes(st.Blocks),inodes},nil
 }
 func storagePolicyFromEnv()( *storagePolicy,error){
  read:=func(key string,def,min,max int64)(int64,error){
@@ -117,7 +128,8 @@ func(s *store) storageSnapshot()(storageView,error){
  sp,e:=p.space(dir);if e!=nil{return v,e}
  db,e:=p.space(s.root);if e!=nil{return v,e}
  v.Free,v.Total,v.DBFree=sp.free,sp.total,db.free
- v.inodesOK=sp.inodes>0&&db.inodes>0
+ v.dbInodesOK=db.inodes>0
+ v.inodesOK=sp.inodes>0&&v.dbInodesOK
  // "pressure" includes reserved space, while "critical" means writes
  // are physically constrained now. Neither state triggers data deletion.
  projected:=safeAdd(v.Used,safeAdd(v.UploadReserved,v.WorkReserved))
