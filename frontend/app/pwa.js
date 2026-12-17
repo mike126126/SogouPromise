@@ -2,7 +2,7 @@
 (() => {
  const displayModes=['standalone','minimal-ui','window-controls-overlay'].map(mode=>matchMedia('(display-mode: '+mode+')'));
  const installed=()=>displayModes.some(m=>m.matches)||navigator.standalone===true;
- const pwa={version:'4.0.9',supported:'serviceWorker' in navigator&&window.isSecureContext,ready:false,registration:null,waiting:null,installEvent:null,installed:installed(),online:navigator.onLine,checking:false,manifestStatus:'checking'};
+ const pwa={version:'4.0.9',secureContext:window.isSecureContext===true,supported:'serviceWorker' in navigator&&window.isSecureContext===true,ready:false,registration:null,waiting:null,installEvent:null,installed:installed(),online:navigator.onLine,checking:false,manifestStatus:'checking'};
  window.PromisePWA=pwa;
  const emit=()=>window.dispatchEvent(new CustomEvent('pwa-status'));
  const manifestLink=document.querySelector('link[rel="manifest"]');
@@ -21,6 +21,7 @@
  addEventListener('offline',()=>{pwa.online=false;emit()});
  pwa.install=async()=>{
    if(pwa.installed)return 'installed';
+   if(!pwa.secureContext)return 'insecure';
    if(!pwa.installEvent)return 'manual';
    const event=pwa.installEvent;
    try{await event.prompt();const choice=await event.userChoice;pwa.installEvent=null;emit();return choice.outcome==='accepted'?'accepted':'dismissed'}catch{return 'manual'}

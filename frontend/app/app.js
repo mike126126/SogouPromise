@@ -140,12 +140,13 @@ function settingsDisclosure(key,label,caption,symbol,body){
  return '<details class="settings-disclosure" data-settings-detail="'+key+'"'+(settingsExpanded.has(key)?' open':'')+'><summary><span class="settings-row-icon">'+icon(symbol)+'</span><span class="settings-row-copy"><strong>'+label+'</strong>'+(caption?'<small>'+caption+'</small>':'')+'</span>'+icon('down','settings-chevron')+'</summary><div class="settings-disclosure-body">'+body+'</div></details>'
 }
 function settingsPage(){
- const installState=PWA.installed?'独立应用模式':PWA.installEvent?'可以安装':'浏览器尚未提供安装入口';
+ const installState=PWA.installed?'独立应用模式':!PWA.secureContext?'需要 HTTPS 安全访问':PWA.installEvent?'可以安装':'浏览器尚未提供安装入口';
  const manifestState=PWA.manifestStatus==='ready'?'读取正常':PWA.manifestStatus==='auth'?'登录凭据无效，请重新登录':PWA.manifestStatus==='checking'?'检查中…':PWA.manifestStatus==='invalid'?'清单格式不正确':'清单暂无法读取';
  const offlineState=PWA.ready?'已缓存 · 可离线打开':PWA.error?'缓存未就绪':PWA.supported?'准备中…':'当前环境不支持';
  return '<div class="main-inner settings-page"><div class="settings-heading"><h1>设置</h1><p>管理应用、连接与云端服务。</p></div><div class="page-scroll settings-scroll"><div class="settings-content">'+
  '<section class="settings-section" aria-labelledby="settings-app"><h2 id="settings-app">应用</h2><div class="settings-group">'+
  '<div class="settings-app-header"><div class="settings-app-brand"><img src="logo.webp" width="48" height="48" alt=""><div><h3>搜狗之约 <span class="settings-version">v'+VERSION+'</span></h3><p>'+installState+'</p></div></div><div class="settings-app-actions"><button class="primary" data-act="install" '+(PWA.installed?'disabled aria-disabled="true"':'')+'>'+icon('install')+(PWA.installed?'已安装':'安装应用')+'</button><button class="secondary" data-act="check-update">'+icon('refresh')+(PWA.checking?'检查中…':PWA.waiting?'新版本可用':'检查更新')+'</button></div></div>'+
+ (!PWA.secureContext?'<div class="info-row"><div><div class="row-label">当前访问环境不支持完整 PWA 安装</div><div class="row-detail">请配置可信 HTTPS 访问地址后重新打开。搜狗之约不管理域名、证书或反向代理；可使用服务器管理面板或第三方反向代理工具。HTTP 不加密账号、录音及其他数据，请勿直接暴露到公网。</div></div></div>':'')+
  settingsDisclosure('diagnostics','应用状态与诊断',PWA.ready&&PWA.manifestStatus==='ready'?'离线启动已就绪':'查看安装与缓存状态','info',
  row('安装状态',installState)+row('安装清单',manifestState)+row('应用版本',VERSION)+row('离线应用壳',offlineState)+row('当前网络',PWA.online?'在线':'离线'))+
  '</div></section>'+
@@ -484,12 +485,13 @@ async function shareRecording(r){
 }
 /* Installation, offline status and non-disruptive application updates. */
 function installationGuide(){
+ if(!PWA.installed&&!PWA.secureContext){openDialog('需要 HTTPS 安全访问','当前访问环境不支持完整 PWA 安装及离线应用壳。请自行配置可信 HTTPS 地址，再通过浏览器打开该地址安装。HTTP 不加密账号、录音及其他数据，请勿直接暴露到公网。','<p><a href="https://github.com/mike126126/SogouPromise/blob/main/docs/app-install.md" target="_blank" rel="noopener noreferrer">查看 APP 安装及 HTTPS 配置指引</a></p>','知道了',()=>true);return}
  const ios=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  const mobile=/Android|iPhone|iPad|iPod/.test(navigator.userAgent)||ios;
  const desc=PWA.installed?'你当前使用的是独立应用窗口。应用支持离线启动；录音、逐字稿和总结需联网访问。':ios?'在 Safari 打开本地址，点系统分享按钮，选择“添加到主屏幕”，确认后从主屏幕启动。':mobile?'请用 Chrome、Edge 等支持 PWA 的浏览器直接打开本地址，在浏览器菜单中选择“安装应用”或“添加到主屏幕”。':'请用 Chrome 或 Edge 直接打开本地址，点击地址栏的安装图标，或打开浏览器右上角菜单 → 投射、保存和分享 → 安装此网页（浏览器版本不同，名称可能略有不同）。如果未出现安装入口，请先更新应用，并确认当前为直接打开的普通浏览器窗口。macOS Safari 可使用“添加到程序坞”。';
  openDialog('安装搜狗之约',desc,'<div class="installation-logo" style="display:flex;align-items:center;gap:12px;margin-top:20px"><img src="icon-192.png" width="58" height="58" alt="搜狗之约图标" style="border-radius:13px"><div><strong>搜狗之约</strong><div class="muted">独立窗口 · 本机启动</div></div></div>','知道了',()=>true)
 }
-async function installApp(){const result=await PWA.install();if(result==='manual'||result==='installed')installationGuide();else if(result==='accepted')toast('已接受应用安装请求');else if(result==='dismissed')toast('已取消安装')}
+async function installApp(){const result=await PWA.install();if(result==='manual'||result==='installed'||result==='insecure')installationGuide();else if(result==='accepted')toast('已接受应用安装请求');else if(result==='dismissed')toast('已取消安装')}
 async function checkUpdate(){if(PWA.waiting){applyUpdate();return}const result=await PWA.check();toast(result==='checked'?(PWA.waiting?'发现新版本':'检查完成，当前暂无可用更新'):result==='offline'?'离线状态，联网后可检查更新':result==='unavailable'?'当前环境未能注册离线服务':'更新检查失败，请稍后重试')}
 function applyUpdate(){
  if(records.some(r=>r.remote&&r.transcript?.draft)){toast('请先保存或放弃云端草稿再更新。');return}
