@@ -11,11 +11,14 @@ root = pathlib.Path(__file__).resolve().parent.parent
 dest = pathlib.Path(sys.argv[1]).resolve()
 dest.mkdir(parents=True, exist_ok=True)
 modules = {}
-for component, bin_name in (
-    ("server", "SogouPromise-linux-amd64"),
-    ("device/agent", "SogouPromise-e1-agent-linux-arm64"),
-):
-    binary = root / "dist" / bin_name
+server_only = len(sys.argv) == 4 and sys.argv[2] == "--server-binary"
+if len(sys.argv) != 2 and not server_only:
+    raise SystemExit("usage: collect_release_licenses.py destination [--server-binary path]")
+binaries = [("server", pathlib.Path(sys.argv[3]).resolve())] if server_only else [
+    ("server", root / "dist" / "SogouPromise-linux-amd64"),
+    ("device/agent", root / "dist" / "SogouPromise-e1-agent-linux-arm64"),
+]
+for component, binary in binaries:
     build_info = subprocess.check_output(["go", "version", "-m", str(binary)], text=True)
     for line in build_info.splitlines():
         cols = line.strip().split("\t")
@@ -46,8 +49,9 @@ goroot = pathlib.Path(subprocess.check_output(["go", "env", "GOROOT"], text=True
 (dest / "go").mkdir(exist_ok=True)
 for name in ("LICENSE", "PATENTS"):
     shutil.copyfile(goroot / name, dest / "go" / name)
-(dest / "mozilla").mkdir(exist_ok=True)
-for name in ("public_roots.LICENSE", "public_roots.md"):
-    shutil.copyfile(root / "device/agent" / name, dest / "mozilla" / name)
+if not server_only:
+    (dest / "mozilla").mkdir(exist_ok=True)
+    for name in ("public_roots.LICENSE", "public_roots.md"):
+        shutil.copyfile(root / "device/agent" / name, dest / "mozilla" / name)
 (dest / "manifest.json").write_text(json.dumps(list(modules.values()), ensure_ascii=False, indent=2), encoding="utf-8")
 print(f"Preserved original root notices for {len(modules)} linked modules; Go toolchain and Mozilla bundle included.")

@@ -1,0 +1,51 @@
+name: fnOS Native test package
+on:
+  push:
+    branches: [develop/fnos]
+    paths: ['server/**', 'frontend/**', 'deploy/fnos/**', 'scripts/collect_release_licenses.py', '.github/workflows/fnos.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fnos-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/develop/fnos'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Install test and icon utilities
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3-pil
+      - name: Verify NAS focused tests
+        run: |
+          (cd server && CGO_ENABLED=0 go test -count=1 -run 'TestFNOS' ./...)
+          diff -qr frontend/app server/pwa_app
+          node scripts/pwa-install-context-test.cjs
+          bash deploy/fnos/lifecycle-test.sh
+      - name: Fetch official fnpack for unsigned test package
+        run: |
+          mkdir -p "$RUNNER_TEMP/fnpack-bin"
+          curl --fail --location --proto '=https' --retry 3 --output "$RUNNER_TEMP/fnpack-bin/fnpack" https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
+          chmod 755 "$RUNNER_TEMP/fnpack-bin/fnpack"
+          sha256sum "$RUNNER_TEMP/fnpack-bin/fnpack"
+          "$RUNNER_TEMP/fnpack-bin/fnpack" --help
+          echo "$RUNNER_TEMP/fnpack-bin" >> "$GITHUB_PATH"
+      - name: Build x86 and ARM64 unsigned candidates
+        run: |
+          bash deploy/fnos/build.sh amd64 "$RUNNER_TEMP/fnos-dist"
+          bash deploy/fnos/build.sh arm64 "$RUNNER_TEMP/fnos-dist"
+          (cd "$RUNNER_TEMP/fnos-dist" && sha256sum -c *.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SogouPromise-fnos-unsigned-test
+          path: ${{ runner.temp }}/fnos-dist/
+          if-no-files-found: error
+          retention-days: 14
