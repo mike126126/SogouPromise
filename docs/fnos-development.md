@@ -18,3 +18,15 @@
 - https://github.com/ckcoding/fnnas-docs/blob/main/docs/core-concepts/environment-variables.md
 
 验收门槛：HTTP/HTTPS 身份边界、授权目录与主副存储、安装启停/重启/升级、磁盘异常、原服务器回归、E1 同步、HTTPS PWA、反代上传/播放。未通过不得标记正式版。
+
+
+## 独立端口开发实现（待 CI 和真机验证）
+
+- NAS 模式显式由 `SOGOU_FNOS=1` 启用；默认普通服务器仍保持原有 HTTPS 限制。
+- Native 启动器计划使用 `--web-install --listen 0.0.0.0:18888 --data-dir <私有数据目录>`。18888 为暂定测试端口。
+- 初始化由安装向导提供一次性 32 位十六进制安装授权码（环境变量 `SOGOU_FNOS_SETUP_CODE`），不在 URL 或公开日志显示；管理员创建后不再使用。FPK 安装向导尚未实现。
+- HTTP 仅允许私有来源和匹配实际本机监听 IP/端口的 Host；使用隔离的 12 小时会话，不能改名重放至 HTTPS。HTTP 仍不加密，不直接暴露公网。
+- HTTPS 反代目标为同机 `127.0.0.1:18888`，由用户自行配置第三方代理，须保留原 Host 并覆盖 X-Forwarded-Proto 为 https。程序不自动管理域名或证书。代理容器等非回环网络来源暂不支持。
+- 设备绑定、上传、实时转写和外部音频回调仍需要 HTTPS，不能通过降低原设备协议安全性实现 LAN HTTP。腾讯云识别的 HTTPS 回调地址在 HTTPS 访问下保存 AI 配置时确定。
+- HTTP/HTTPS 使用同一数据库和录音存储，但浏览器分别登录；不自动迁移会话。
+
