@@ -21,6 +21,7 @@ const localAudioMarker = ".sogoupromise-storage-id"
 type localAudioStore struct {
 	dataDir, id string
 	reserve     int64
+	fnos        bool
 }
 
 func (d *localAudioStore) path() string { return filepath.Join(d.dataDir, localAudioDir) }
@@ -37,7 +38,9 @@ func (d *localAudioStore) openDir(create bool) (*os.Root, error) {
 	if !validHex(d.id, 32) {
 		return nil, errors.New("local_storage_invalid_identity")
 	}
-	parent, e := os.OpenRoot(d.dataDir)
+	var parent *os.Root
+	var e error
+	if d.fnos { parent,e=fnosOpenFolder(d.dataDir) } else { parent,e=os.OpenRoot(d.dataDir) }
 	if e != nil {
 		return nil, errors.New("local_storage_unavailable")
 	}

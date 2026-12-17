@@ -20,6 +20,7 @@ import(
 )
 type webProviderConfig struct{
  StorageMode,LocalID string
+ LocalFolder string
  Provider,Region,S3Endpoint string
  PathStyle bool
  Secondary *webProviderConfig
@@ -83,7 +84,7 @@ func(c webProviderConfig) target()string{
  return ""
 }
 func sameStorage(a,b webProviderConfig)bool{
- if a.mode()!=b.mode(){return false};if a.mode()=="local"{return true};return a.mode()=="cloud"&&a.Provider==b.Provider&&a.Bucket==b.Bucket&&a.S3Endpoint==b.S3Endpoint
+ if a.mode()!=b.mode(){return false};if a.mode()=="local"{return a.LocalFolder==b.LocalFolder};return a.mode()=="cloud"&&a.Provider==b.Provider&&a.Bucket==b.Bucket&&a.S3Endpoint==b.S3Endpoint
 }
 func(c webProviderConfig) destination(s *store)(storageDestination,error){
  var remote remoteBackend
@@ -93,7 +94,9 @@ func(c webProviderConfig) destination(s *store)(storageDestination,error){
   return storageDestination{},nil
  case "local":
   if !validHex(c.LocalID,32)||c.Access!=""||c.Secret!=""||c.Bucket!=""||c.Prefix!=""||c.Physical!=""||c.Endpoint!=""{return storageDestination{},errors.New("invalid local storage settings")}
-  remote=localBackend(s,c.LocalID)
+  if fnosStorageEnabled()&&c.LocalFolder==""{return storageDestination{},errors.New("NAS local folder required")}
+  if c.LocalFolder!=""&&!fnosStorageEnabled(){return storageDestination{},errors.New("NAS storage requires explicit NAS mode")}
+  remote=c.localBackend(s)
  case "cloud":
   if c.Provider=="s3"{
    d,e:=c.s3();if e!=nil{return storageDestination{},e};remote=d
@@ -131,8 +134,15 @@ func(c webProviderConfig) stage(s *store)(*stageB,error){
  }
  return b,nil
 }
+func(c webProviderConfig) localBackend(s *store)*localAudioStore{
+ d:=localBackend(s,c.LocalID)
+ if c.LocalFolder!=""{d.dataDir=c.LocalFolder;d.fnos=true}
+ return d
+}
 type webProviderRequest struct{
  Action string `json:"action"`
+ LocalFolder string `json:"local_folder"`
+ FolderName string `json:"folder_name"`
  Mode string `json:"storage_mode,omitempty"`
  Provider string `json:"provider"`
  Endpoint string `json:"endpoint"`
@@ -163,6 +173,7 @@ func(t *webRuntime) writeProviderStatus(w http.ResponseWriter){
  mode:=cfg.mode()
  info:=map[string]any{"storage_configured":mode!="","storage_mode":mode,"bucket":t.cfg.Bucket,"local_path":filepath.Join(t.s.root,localAudioDir),"ai_configured":t.cfg.AIKey!="","asr":m,"asr_options":asrOptions,"proofread":t.cfg.Proofread,"summary":t.cfg.Summary}
  var backup bool;if e=t.s.db.QueryRow("SELECT COALESCE((SELECT backup_original FROM sync_settings WHERE id=1),0)").Scan(&backup);e!=nil{http.Error(w,"sync settings unavailable",500);return};info["backup_original"]=backup
+ info["fnos_storage"]=fnosStorageEnabled()
  info["tencent_configured"]=cfg.TencentID!=""&&cfg.TencentKey!="";info["live_enabled"]=cfg.LiveEnabled;info["provider"]=cfg.Provider;info["endpoint"]=cfg.S3Endpoint;info["region"]=cfg.Region;info["path_style"]=cfg.PathStyle
  if d,ok:=func()(*dualStore,bool){if t.s.phaseB==nil{return nil,false};v,ok:=t.s.phaseB.remote.(*dualStore);return v,ok}();ok{
   a,b,warning,e:=d.roles();if e!=nil{http.Error(w,"storage status unavailable",500);return};n,e:=d.missing(b.target);if e!=nil{http.Error(w,"storage status unavailable",500);return};m,e:=d.missing(a.target);if e!=nil{http.Error(w,"storage status unavailable",500);return}
@@ -171,7 +182,8 @@ func(t *webRuntime) writeProviderStatus(w http.ResponseWriter){
  }
  if t.cfg.Proofread==t.cfg.Summary{info["text_model"]=t.cfg.Proofread}else{info["legacy_text_models"]=true}
  if mode=="local"{
-  d:=localBackend(t.s,cfg.LocalID)
+  d:=cfg.localBackend(t.s)
+  info["local_path"]=d.path();info["local_folder"]=cfg.LocalFolder
   r,er:=d.open()
   info["local_storage_available"]=er==nil
   if er==nil{if sp,e:=localAudioSpace(r);e==nil{info["local_free_bytes"]=sp.free};r.Close()}
@@ -234,6 +246,10 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
  _=http.NewResponseController(w).SetWriteDeadline(time.Now().Add(90*time.Second))
  ctx,cancel:=context.WithTimeout(r.Context(),45*time.Second);defer cancel()
  switch v.Action{
+ case "fnos_mkdir":
+  if !fnosStorageEnabled(){http.NotFound(w,r);return}
+  if e:=fnosMkdir(v.LocalFolder,v.FolderName);e!=nil{http.Error(w,"无法创建目录，请检查授权、名称及权限",422);return}
+  writeJSON(w,map[string]any{"created":true});return
  case "secondary_test","secondary_save","secondary_update","primary_update","secondary_update_test","primary_test":
   if c.mode()==""{http.Error(w,"请先配置主存储",409);return}
   update:=v.Action=="secondary_update"||v.Action=="primary_update"||v.Action=="secondary_update_test"||v.Action=="primary_test"
@@ -339,7 +355,7 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
 // Use exact existing destination identity for credential repair; a different
 // destination must be added as secondary and copied before promotion.
 func storageDescription(c webProviderConfig)map[string]any{
- return map[string]any{"mode":c.mode(),"provider":c.Provider,"bucket":c.Bucket,"endpoint":c.S3Endpoint,"region":c.Region,"path_style":c.PathStyle}
+ return map[string]any{"mode":c.mode(),"provider":c.Provider,"bucket":c.Bucket,"endpoint":c.S3Endpoint,"region":c.Region,"path_style":c.PathStyle,"local_folder":c.LocalFolder}
 }
 func prepareStorage(ctx context.Context,s *store,c *webProviderConfig,v webProviderRequest,save bool)error{
  mode:=v.Mode;if mode==""{mode="cloud"}
@@ -349,11 +365,18 @@ func prepareStorage(ctx context.Context,s *store,c *webProviderConfig,v webProvi
  c.StorageMode=mode
  if mode=="local"{
   if v.Access!=""||v.Secret!=""||v.Bucket!=""{return errors.New("本地存储不需要密钥")}
+  if fnosStorageEnabled(){
+   if !fresh&&v.LocalFolder!=""&&v.LocalFolder!=c.LocalFolder{return errors.New("更换目录需要通过新增副存储迁移")}
+   if fresh{c.LocalFolder=v.LocalFolder}
+   r,e:=fnosOpenFolder(c.LocalFolder);if e!=nil{return errors.New("请选择飞牛已授权的存储目录")};r.Close()
+  }else if v.LocalFolder!=""||c.LocalFolder!=""{return errors.New("自定义目录仅在飞牛模式启用")}
   if fresh{
    k,e:=webKey(s,true);if e!=nil{return e}
-   c.LocalID=hashHex(append([]byte("sogoupromise-local-storage-v1:"),k...))
+   seed:=append([]byte("sogoupromise-local-storage-v1:"),k...)
+   if c.LocalFolder!=""{seed=append(append([]byte("sogoupromise-fnos-storage-v1:"),k...),[]byte("\x00"+c.LocalFolder)...)}
+   c.LocalID=hashHex(seed)
   }
-  return localBackend(s,c.LocalID).probe(ctx,fresh,save)
+  return c.localBackend(s).probe(ctx,fresh,save)
  }
  provider:=v.Provider;if provider==""{provider="doge"}
  previous:=c.Provider;if previous==""{previous="doge"}
