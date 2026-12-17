@@ -99,6 +99,14 @@ func webHeaders(w http.ResponseWriter){
 }
 func(t *webRuntime) ServeHTTP(w http.ResponseWriter,r *http.Request){
  webHeaders(w)
+ // Dedicated local readiness endpoint for the Native lifecycle script.
+ if fnosStorageEnabled()&&r.Method=="GET"&&r.URL.Path=="/healthz"&&fnosLocalHealthHost(r){
+  peer,_,e:=net.SplitHostPort(r.RemoteAddr)
+  if e==nil&&net.ParseIP(peer).IsLoopback()&&r.TLS==nil&&r.Header.Get("X-Forwarded-Proto")==""&&r.Header.Get("X-Scheme")==""&&r.Header.Get("Forwarded")==""{
+   if e=t.s.db.PingContext(r.Context());e!=nil{http.Error(w,"database unavailable",503);return}
+   writeJSON(w,map[string]string{"status":"ok","service":"sogoupromise"});return
+  }
+ }
  // The public HTTPS origin is supplied only by a trusted local reverse proxy.
  // No forwarded-host header is trusted. Installation requires exact Origin.
  var origin string

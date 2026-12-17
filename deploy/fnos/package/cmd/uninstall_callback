@@ -1,0 +1,4 @@
+#!/bin/bash
+# No deletion of user-authorized audio, database, credentials or other files.
+# fnOS itself owns removal of package-private paths.
+exit 0

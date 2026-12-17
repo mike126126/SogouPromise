@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+source "$(dirname "$0")/common"
+ensure_user
+validate_port "${wizard_port:-}" || { fail "端口必须为 1024–65535"; exit 1; }
+validate_code "${wizard_setup_code:-}" || { fail "安装授权码必须为 32 位小写十六进制字符串"; exit 1; }

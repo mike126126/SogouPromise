@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+source "$(dirname "$0")/common"
+# Authorization changes must take effect before allowing further requests.
+# Only restart if a service PID was recorded; keep a deliberately stopped app stopped.
+if [ -f "$PID" ]; then "$(dirname "$0")/main" restart; fi

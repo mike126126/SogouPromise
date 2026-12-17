@@ -1,0 +1,20 @@
+#!/bin/bash
+set -eu
+umask 077
+: "${TRIM_PKGVAR:?}" "${TRIM_PKGETC:?}" "${TRIM_APPDEST:?}"
+BIN="$TRIM_APPDEST/bin/sogoupromise"
+DATA="$TRIM_PKGVAR/instance"
+PID="$TRIM_PKGVAR/service.pid"
+LOG="$TRIM_PKGVAR/service.log"
+LOCK="$TRIM_PKGVAR/lifecycle.lock"
+PORTFILE="$TRIM_PKGETC/service.port"
+CODEFILE="$TRIM_PKGETC/setup.code"
+fail() { printf '%s\n' "$*" >&2; if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then printf '%s\n' "$*" > "$TRIM_TEMP_LOGFILE"; fi; return 1; }
+validate_port() { [[ "$1" =~ ^[1-9][0-9]{3,4}$ ]] && (( 10#$1 >= 1024 && 10#$1 <= 65535 )); }
+validate_code() { [[ "$1" =~ ^[a-f0-9]{32}$ ]]; }
+ensure_user() { [ "$(id -u)" -ne 0 ] || fail "搜狗之约必须以应用专用用户运行"; }
+write_private() {
+ local dest="$1" value="$2" tmp
+ tmp="$(mktemp "$TRIM_PKGETC/.config.XXXXXX")" || return 1
+ if ! printf '%s\n' "$value" > "$tmp" || ! chmod 600 "$tmp" || ! mv -f -- "$tmp" "$dest"; then rm -f -- "$tmp"; return 1; fi
+}

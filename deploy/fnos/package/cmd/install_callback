@@ -1,0 +1,11 @@
+#!/bin/bash
+set -eu
+source "$(dirname "$0")/common"
+ensure_user
+mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR"
+validate_port "${wizard_port:-}" || exit 1
+validate_code "${wizard_setup_code:-}" || exit 1
+# Never overwrite a previous installation's configuration or instance.
+[ ! -e "$PORTFILE" ] || { fail "检测到已有应用配置，拒绝覆盖"; exit 1; }
+write_private "$CODEFILE" "$wizard_setup_code"
+write_private "$PORTFILE" "$wizard_port"

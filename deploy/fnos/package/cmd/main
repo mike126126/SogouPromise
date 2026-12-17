@@ -1,0 +1,81 @@
+#!/bin/bash
+set -eu
+source "$(dirname "$0")/common"
+ensure_user
+export PATH="$TRIM_APPDEST/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+# Match executable inode and process start time, not just a recycled PID.
+identity() {
+ local p="$1" stat rest
+ [[ "$p" =~ ^[1-9][0-9]*$ && "$p" != 1 ]] || return 1
+ [ "/proc/$p/exe" -ef "$BIN" ] || return 1
+ stat="$(cat "/proc/$p/stat" 2>/dev/null)" || return 1
+ rest="${stat##*) }"
+ set -- $rest
+ [ "$#" -ge 20 ] && [ "$1" != Z ] || return 1
+ printf '%s' "${20}"
+}
+running() {
+ [ -f "$PID" ] || return 1
+ read -r pid birth < "$PID" || return 1
+ [ -n "$birth" ] && [ "$(identity "$pid" || true)" = "$birth" ]
+}
+ready() {
+ local body
+ body="$(curl --noproxy '*' -fsS --max-time 2 "http://127.0.0.1:$port/healthz" 2>/dev/null)" || return 1
+ [[ "$body" == *'"status":"ok"'* && "$body" == *'"service":"sogoupromise"'* ]]
+}
+read_port() {
+ [ -f "$PORTFILE" ] || { fail "缺少端口配置"; return 1; }
+ read -r port < "$PORTFILE"
+ validate_port "$port" || { fail "端口配置无效"; return 1; }
+}
+stop_app() {
+ if running; then
+  kill -TERM "$pid" 2>/dev/null || true
+  for ((i=0;i<45;i++)); do running || break; sleep 1; done
+  if running; then fail "服务尚未安全停止，请稍后重试；未强制终止数据库写入"; return 1; fi
+ fi
+ rm -f -- "$PID"
+}
+start_app() {
+ read_port || return 1
+ if running; then ready && return 0; fail "服务进程存在但健康检查失败，请先停止服务"; return 1; fi
+ [ -x "$BIN" ] || { fail "应用程序缺失"; return 1; }
+ command -v curl >/dev/null && command -v flock >/dev/null || { fail "缺少 curl 或 flock"; return 1; }
+ # fnOS normally ships media tools; do not install system packages or fetch
+ # executables at runtime. Fail explicitly if the required tools are absent.
+ command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || { fail "系统缺少 ffmpeg 或 ffprobe，请检查飞牛系统媒体组件"; return 1; }
+ [ -f "$CODEFILE" ] || { fail "安装授权码配置缺失"; return 1; }
+ read -r SOGOU_FNOS_SETUP_CODE < "$CODEFILE"
+ validate_code "$SOGOU_FNOS_SETUP_CODE" || return 1
+ export SOGOU_FNOS_SETUP_CODE SOGOU_FNOS=1
+ export TRIM_DATA_ACCESSIBLE_PATHS="${TRIM_DATA_ACCESSIBLE_PATHS:-}"
+ # keep logs bounded across restarts; the service itself emits few messages
+ if [ -f "$LOG" ] && [ "$(stat -c %s "$LOG")" -gt 1048576 ]; then mv -f "$LOG" "$LOG.previous"; fi
+ rm -f -- "$PID"
+ nohup "$BIN" --web-install --data-dir "$DATA" --listen "0.0.0.0:$port" </dev/null >>"$LOG" 2>&1 9>&- &
+ local child=$! birth=""
+ for ((i=0;i<50;i++)); do
+  birth="$(identity "$child" || true)"
+  [ -n "$birth" ] && break
+  kill -0 "$child" 2>/dev/null || break
+  sleep 0.1
+ done
+ if [ -z "$birth" ]; then fail "应用进程未能启动，请查看日志"; return 1; fi
+ if ! printf '%s %s\n' "$child" "$birth" > "$PID"; then kill -TERM "$child" 2>/dev/null || true; return 1; fi
+ for ((i=0;i<30;i++)); do
+  running || break
+  if ready; then return 0; fi
+  sleep 1
+ done
+ stop_app || return 1
+ fail "服务启动失败（端口冲突、数据库或权限异常），请查看日志"
+}
+mkdir -p "$TRIM_PKGVAR"
+case "${1:-}" in
+ status) if running; then if read_port && ready; then exit 0; else exit 1; fi; fi; exit 3;;
+ start|stop|restart)
+  exec 9>"$LOCK"; flock -w 60 9 || { fail "应用正在进行其他生命周期操作"; exit 1; }
+  case "$1" in start) start_app;; stop) stop_app;; restart) stop_app && start_app;; esac;;
+ *) exit 1;;
+esac

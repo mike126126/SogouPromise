@@ -1,0 +1,16 @@
+appname=sogoupromise
+version=0.15.0
+display_name=搜狗之约
+desc=自托管 AI 语音笔记与录音管理工具，支持兼容录音笔同步。本应用为独立公益项目，与搜狗及飞牛官方无隶属关系。
+source=thirdparty
+platform=x86
+maintainer=SogouPromise
+maintainer_url=https://github.com/mike126126/SogouPromise
+os_min_version=1.2.1200
+desktop_uidir=ui
+desktop_applaunchname=sogoupromise.main
+service_port=${wizard_port}
+checkport=true
+ctl_stop=true
+disable_authorization_path=false
+changelog=飞牛 Native 首次测试版；独立端口、授权目录、本地录音存储。

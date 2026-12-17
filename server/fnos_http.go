@@ -62,3 +62,8 @@ func (a *api) sessionHash(r *http.Request,token string)string{
 func (a *api) sessionDuration(r *http.Request)time.Duration{if a.lanHTTP(r){return 12*time.Hour};return sessionLifetime}
 func fnosSetupCode() string {return os.Getenv("SOGOU_FNOS_SETUP_CODE")}
 func fnosContext(r *http.Request,origin string)*http.Request{return r.WithContext(context.WithValue(r.Context(),fnosOriginKey{},origin))}
+
+func fnosLocalHealthHost(r *http.Request) bool {
+ local,ok:=r.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+ return ok&&local.IP.IsLoopback()&&r.Host==local.String()
+}

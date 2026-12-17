@@ -1,0 +1,16 @@
+{
+  ".url": {
+    "sogoupromise.main": {
+      "title": "搜狗之约",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "${wizard_port}",
+      "url": "/",
+      "allUsers": false,
+      "control": {
+        "accessPerm": "readonly"
+      }
+    }
+  }
+}

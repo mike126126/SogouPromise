@@ -1,0 +1,42 @@
+[
+  {
+    "stepTitle": "搜狗之约安装设置",
+    "items": [
+      {
+        "type": "text",
+        "field": "wizard_port",
+        "label": "服务端口",
+        "initValue": "18888",
+        "rules": [
+          {
+            "required": true,
+            "message": "请输入端口"
+          },
+          {
+            "pattern": "^[0-9]{4,5}$",
+            "message": "请输入 1024–65535 的端口"
+          }
+        ]
+      },
+      {
+        "type": "password",
+        "field": "wizard_setup_code",
+        "label": "首次网页安装授权码",
+        "rules": [
+          {
+            "required": true,
+            "message": "请填写并记住授权码"
+          },
+          {
+            "pattern": "^[0-9a-f]{32}$",
+            "message": "请使用密码管理器生成 32 位小写十六进制随机字符串"
+          }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "请记住授权码，首次打开网页时需要使用。授权存储文件夹后，可在应用中选择主副存储。HTTP 仅限可信内网；域名、HTTPS 和外网访问由用户自行配置。"
+      }
+    ]
+  }
+]
