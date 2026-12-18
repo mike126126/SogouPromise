@@ -14,7 +14,8 @@ func TestFNOSResetMarkerOnly(t *testing.T) {
 	if e:=os.Mkdir(folder,0700);e!=nil{t.Fatal(e)}
 	t.Setenv("SOGOU_FNOS","1")
 	t.Setenv("TRIM_DATA_ACCESSIBLE_PATHS",root)
-	s,e:=openStore(t.TempDir());if e!=nil{t.Fatal(e)};defer s.close()
+	data:=t.TempDir();if e:=os.Chmod(data,0700);e!=nil{t.Fatal(e)}
+	s,e:=openStore(data);if e!=nil{t.Fatal(e)};defer s.close()
 	if _,e=webKey(s,true);e!=nil{t.Fatal(e)}
 	expected,e:=fnosLocalIdentity(s,folder);if e!=nil{t.Fatal(e)}
 	old:=strings.Repeat("a",64)
