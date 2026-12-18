@@ -214,17 +214,28 @@ Item {
     Item {
         anchors.fill:parent;visible:root.mode===13
         Column {
-            visible:!root.editorOpen;x:14;y:9;width:292;spacing:6
+            visible:!root.editorOpen;x:14;y:6;width:292;spacing:3
             Row{width:parent.width;height:22
                 Text{width:100;font.pixelSize:15;color:"#A5ADB7";text:"当前服务器"}
                 Text{width:parent.width-100;horizontalAlignment:Text.AlignRight;font.pixelSize:15;color:root.bound?"#B7DCB1":"#A5ADB7";text:root.stateText()}
             }
             Text{width:parent.width;font.pixelSize:17;color:"#F5F3EE";wrapMode:Text.WrapAnywhere;text:root.origin||"未设置";maximumLineCount:2;elide:Text.ElideRight}
-            Loader{width:parent.width;height:active?39:0;active:root.bound&&!root.pendingBinding;sourceComponent:plainAction;onLoaded:{item.title="迁移服务器  ›";item.tapped.connect(function(){if(!root.serviceReady||root.pairState==="migrating")return;root.serverAction="migrate";root.draft=root.origin.replace(/^https:\/\//,"");hostInput.text=root.draft;root.confirmation="";root.errMessage="";root.editorOpen=true})}}
-            Text{visible:root.bound&&!root.pendingBinding;width:parent.width;font.pixelSize:13;color:"#A5ADB7";text:"更改地址，保留绑定及同步记录"}
-            Loader{width:parent.width;height:43;sourceComponent:plainAction;onLoaded:{item.title="更换服务器  ›";item.tapped.connect(function(){if(!root.serviceReady||root.pairState==="migrating")return;root.serverAction="config";root.draft=root.origin.replace(/^https:\/\//,"");hostInput.text=root.draft;root.confirmation="";root.errMessage="";root.editorOpen=true})}}
-            Loader{width:parent.width;height:active?36:0;active:root.bound||root.pendingBinding;sourceComponent:plainAction;onLoaded:{item.title="清除本机绑定";item.ink="#A5ADB7";item.tapped.connect(function(){root.confirmation="forget"})}}
-            Text{width:parent.width;font.pixelSize:13;color:"#A5ADB7";text:"连接全新的服务器，重新绑定";visible:!root.bound}
+            Rectangle{width:parent.width;height:1;color:"#32383D"}
+            Item{width:parent.width;height:50;visible:root.bound&&!root.pendingBinding
+                Text{x:0;y:4;font.pixelSize:19;color:"#F5F3EE";text:"迁移服务器"}
+                Text{x:0;y:29;font.pixelSize:13;color:"#A5ADB7";text:"更改地址，保留绑定及同步记录"}
+                Text{anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;font.pixelSize:22;color:"#A5ADB7";text:"›"}
+                MouseArea{anchors.fill:parent;enabled:root.serviceReady&&root.pairState!=="migrating";onClicked:{root.serverAction="migrate";root.draft=root.origin.replace(/^https:\/\//,"");hostInput.text=root.draft;root.confirmation="";root.errMessage="";root.editorOpen=true}}
+            }
+            Rectangle{visible:root.bound&&!root.pendingBinding;width:parent.width;height:1;color:"#32383D"}
+            Item{width:parent.width;height:50
+                Text{x:0;y:4;font.pixelSize:19;color:"#F5F3EE";text:"更换服务器"}
+                Text{x:0;y:29;font.pixelSize:13;color:"#A5ADB7";text:"连接全新的服务器，重新绑定"}
+                Text{anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;font.pixelSize:22;color:"#A5ADB7";text:"›"}
+                MouseArea{anchors.fill:parent;enabled:root.serviceReady&&root.pairState!=="migrating";onClicked:{root.serverAction="config";root.draft=root.origin.replace(/^https:\/\//,"");hostInput.text=root.draft;root.confirmation="";root.errMessage="";root.editorOpen=true}}
+            }
+            Rectangle{visible:root.bound||root.pendingBinding;width:parent.width;height:1;color:"#32383D"}
+            Loader{width:parent.width;height:active?32:0;active:root.bound||root.pendingBinding;sourceComponent:plainAction;onLoaded:{item.title="清除本机绑定";item.ink="#A5ADB7";item.tapped.connect(function(){if(root.pairState!=="migrating")root.confirmation="forget"})}}
             Text{width:parent.width;wrapMode:Text.Wrap;font.pixelSize:14;color:"#D8C4A5";text:root.errMessage||root.agentMessage}
         }
         Item {

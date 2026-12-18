@@ -36,6 +36,8 @@ type managedService struct {
  mu sync.Mutex
  migrationGate sync.Mutex
  migrationBlocked bool
+ migrationResult string
+ migrationUntil time.Time
  root string
  disk managedDisk
  ctx context.Context
@@ -70,7 +72,9 @@ func(m *managedService)previewClient(origin,token string)(*uploadClient,error){
  return newUploadClient(origin,token,roots)
 }
 func(m *managedService)statusLocked()managedStatus{
- return managedStatus{m.disk.Device,m.disk.Origin,m.phase,m.message,m.disk.Token!="",m.disk.Pending!=nil,m.online,m.expires,m.qrID}
+ msg:=m.message
+ if m.migrationResult!=""&&time.Now().Before(m.migrationUntil)&&m.phase!="migrating"{msg=m.migrationResult}
+ return managedStatus{m.disk.Device,m.disk.Origin,m.phase,msg,m.disk.Token!="",m.disk.Pending!=nil,m.online,m.expires,m.qrID}
 }
 func(m *managedService)idleLocked(msg string){
  m.active=false;m.cancel=nil;m.png=nil;m.expires=0;m.qrID="";m.message=msg
@@ -99,6 +103,7 @@ func(m *managedService)finish(id uint64,msg string){
  m.mu.Lock();defer m.mu.Unlock()
  if m.op!=id{return}
  if m.cancel!=nil{m.cancel()}
+ if m.phase=="migrating"{m.migrationResult=msg;m.migrationUntil=time.Now().Add(2*time.Minute)}
  m.idleLocked(msg)
 }
 func(m *managedService)startPairLocked()error{
@@ -203,7 +208,7 @@ func(m *managedService)monitor(){
  tick:=time.NewTicker(8*time.Second);defer tick.Stop()
  for{
   m.mu.Lock()
-  if !m.active&&(m.disk.Pending!=nil||m.disk.Token!=""){
+  if !m.migrationBlocked&&!m.active&&(m.disk.Pending!=nil||m.disk.Token!=""){
    id,ctx:=m.beginLocked(20*time.Second);s:=m.disk
    if s.Pending!=nil{
     m.phase="recovering";m.message="正在恢复绑定"
@@ -316,6 +321,7 @@ func(m *managedService)ServeHTTP(w http.ResponseWriter,r *http.Request){
   if !v.Confirm{err=errors.New("请确认服务器迁移");break}
   err=m.startMigrationLocked(v.Origin)
  case "/control/config":
+  m.migrationResult=""
   if !v.Confirm{err=errors.New("请确认服务器地址变更");break}
   if m.phase=="binding"||m.phase=="unbinding"{err=errors.New("正在完成绑定操作，请稍后");break}
   next,e:=changeManagedOrigin(m.disk,v.Origin);err=e
@@ -325,11 +331,13 @@ func(m *managedService)ServeHTTP(w http.ResponseWriter,r *http.Request){
    if err=m.commitLocked(next);err==nil{m.stopLocked();m.online=false;m.idleLocked("服务器地址已保存，请重新绑定")}
   }
  case "/control/unbind":
+  m.migrationResult=""
   if !v.Confirm{err=errors.New("请确认解绑")}else{err=m.unbindLocked()}
  case "/control/sync/history":
   if m.live==nil||!v.Confirm||m.disk.Token==""||m.disk.Pending!=nil{err=errors.New("请先完成绑定并确认历史录音上传");break}
   m.live.requestHistory(m.disk.Generation)
  case "/control/forget":
+  m.migrationResult=""
   if !v.Confirm{err=errors.New("请确认仅解除本机绑定");break}
   if m.phase=="binding"||m.phase=="unbinding"{err=errors.New("正在完成操作，请稍后");break}
   next,e:=forgetManaged(m.disk);err=e

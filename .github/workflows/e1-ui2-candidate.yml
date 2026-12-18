@@ -35,8 +35,20 @@ jobs:
         run: |
           cd device/agent
           go test -race ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o "$RUNNER_TEMP/e1-agent" .
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o "$RUNNER_TEMP/e1-agent" .
       - name: Installer host and transaction regression
         run: |
           python3 -B device/installer/host_test.py
           python3 -B device/installer/maintenance_test.py
+      - name: Package component-only migration candidate
+        run: |
+          mkdir -p e1-migration-output
+          cp "$RUNNER_TEMP/e1-agent" device/ui/components/CloudPanel.qml docs/server-migration.md e1-migration-output/
+          printf '%s\n' "$GITHUB_SHA" > e1-migration-output/SOURCE_COMMIT
+          (cd e1-migration-output && sha256sum e1-agent CloudPanel.qml server-migration.md SOURCE_COMMIT > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SogouPromise-E1-Server-Migration-Components
+          path: e1-migration-output/
+          if-no-files-found: error
+          retention-days: 14
