@@ -58,7 +58,7 @@ jobs:
           node scripts/pwa-sync-policy-test.cjs
           node scripts/pwa-install-context-test.cjs
           bash scripts/pwa-browser-smoke.sh
-          (cd server && test "$(go run . --schema-version)" = 12)
+          (cd server && test "$(go run . --schema-version)" = 13)
           for file in device/installer/*.sh; do bash -n "$file"; done
           for file in device/boot/*.sh; do sh -n "$file"; done
       - name: Build candidate Linux binaries
@@ -92,7 +92,7 @@ jobs:
           python3 "$check/device/installer/maintain_e1.py" --help
           (cd dist && sha256sum SogouPromise-linux-* SogouPromise-e1-*-linux-arm64 upgrade-agent.sh E1-feedback-*.zip > SHA256SUMS)
           dist/SogouPromise-linux-amd64 --version
-          test "$(dist/SogouPromise-linux-amd64 --schema-version)" = 12
+          test "$(dist/SogouPromise-linux-amd64 --schema-version)" = 13
       - name: Assemble private first-release candidate
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.14.11-preflight'
         env:
@@ -119,7 +119,7 @@ jobs:
           python3 "$check/device/installer/maintain_e1.py" --help
           (cd release-dist && sha256sum LICENSE CHANGELOG.md THIRD_PARTY_NOTICES.md THIRD_PARTY_LICENSES.zip SogouPromise-linux-* SogouPromise-E1-install.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
           release-dist/SogouPromise-linux-amd64 --version
-          test "$(release-dist/SogouPromise-linux-amd64 --schema-version)" = 12
+          test "$(release-dist/SogouPromise-linux-amd64 --schema-version)" = 13
       - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.14.11-preflight'
         with:
