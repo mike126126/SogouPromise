@@ -249,11 +249,14 @@ func(m *cloudManager)verify(ctx context.Context,epoch uint64,s cloudDisk,unbind 
  modelMessage:=""
  if !unbind&&code==200&&reply.Bound&&reply.Device==s.Device{modelMessage=m.reportModel(ctx,s.Origin,s.Device,s.Token)}
  m.mu.Lock();defer m.mu.Unlock();if m.epoch!=epoch{return}
- if code==401||(unbind&&code==200&&reply.Revoked){
+ if unbind&&(code==401||code==200&&reply.Revoked){
   next:=m.disk;next.Token="";next.Pending=nil
   if e=m.save(next);e!=nil{msg="解绑状态保存失败";return};m.online=true;msg="已解绑，录音保留";return
  }
- if !unbind&&code==200&&reply.Bound&&reply.Device==s.Device{m.online=true;msg="服务器连接正常 · "+modelMessage}
+ if !unbind&&code==200&&reply.Bound&&reply.Device==s.Device{m.online=true;msg="服务器连接正常 · "+modelMessage}else{
+  m.online=false
+  if !unbind&&(code==401||code==403){msg=fmt.Sprintf("服务器认证未确认（HTTP %d），保留本机绑定",code)}
+ }
 }
 func(m *cloudManager)restore(){
  m.mu.Lock();defer m.mu.Unlock()

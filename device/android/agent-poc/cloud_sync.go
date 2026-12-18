@@ -69,7 +69,10 @@ func(t *syncTransport) call(ctx context.Context,path string,data []byte,headers 
  for k,v:=range headers{req.Header.Set(k,v)}
  r,e:=t.client.Do(req);if e!=nil{return errors.New("sync network unavailable")}
  defer r.Body.Close()
- if r.StatusCode!=200{return fmt.Errorf("sync HTTP %d",r.StatusCode)}
+ if r.StatusCode!=200{
+  // Fixed endpoint path, no URL query, credentials, or response content.
+  return fmt.Errorf("sync %s HTTP %d",path,r.StatusCode)
+ }
  b,e:=io.ReadAll(io.LimitReader(r.Body,16385));if e!=nil||len(b)>16384{return errors.New("invalid sync reply")}
  if e=json.Unmarshal(b,out);e!=nil{return errors.New("invalid sync response JSON")};return nil
 }

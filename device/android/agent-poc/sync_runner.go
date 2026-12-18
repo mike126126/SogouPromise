@@ -39,6 +39,7 @@ type syncRunner struct{
  cloud *cloudManager
  active bool
  activeRecord string
+ lastManualRetry time.Time
  auto *autoQueue
  broken bool
 }
@@ -86,6 +87,20 @@ func(r *syncRunner) autoCommand(req request,uid uint32)(syncProgress,error){
   if req.Op=="sync_auto_disable"&&r.active{r.cloud.mu.Lock();if r.cloud.syncCancel!=nil{r.cloud.syncCancel()};r.cloud.mu.Unlock()}
  }
  switch req.Op{
+ case "sync_auto_retry":
+  if uid!=0&&uid!=1000{return syncProgress{},errors.New("unauthorized retry")}
+  if !r.auto.enabled(){return syncProgress{},errors.New("automatic sync not enabled for current binding")}
+  if r.active{return syncProgress{},errors.New("upload already active")}
+  now:=time.Now();if now.Sub(r.lastManualRetry)<5*time.Second{return syncProgress{},errors.New("retry rate limited")}
+  // Same single runner and existing recording guard. Only clear the retry
+  // deadline of already-authorized pending records; never enable sync,
+  // reset a receipt, create a record, or restage audio.
+  files,e:=os.ReadDir(r.auto.root);if e!=nil{return syncProgress{},e}
+  var pending []syncProgress
+  for _,f:=range files{if !strings.HasPrefix(f.Name(),"ready-"){continue};id:=strings.TrimPrefix(f.Name(),"ready-");p,e:=r.auto.progress(id);if e!=nil{return syncProgress{},e};if p.Phase=="done"||p.NextAttempt==0{continue};if _,e=r.auto.ready(id);e!=nil{return syncProgress{},e};pending=append(pending,p)}
+  r.lastManualRetry=now
+  for _,p:=range pending{p.NextAttempt=0;if e=r.saveFor(p);e!=nil{return syncProgress{},e}}
+  return syncProgress{Schema:1,Phase:"retry_requested"},nil
  case "sync_auto_status","sync_auto_enable","sync_auto_disable":
   p:=syncProgress{Schema:1,Phase:"disabled"};if r.auto.enabled(){p.Phase="enabled"};return p,nil
  case "sync_auto_record":

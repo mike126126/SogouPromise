@@ -67,4 +67,10 @@ func TestAndroidMigrationPreservesQueuesAndPolicy(t *testing.T){
  if got,e:=os.ReadFile(q.progressPath(pending.Record));e!=nil||string(got)!=string(pendingBefore){t.Fatal("pending progress changed")}
  if ready,e:=q.ready(pending.Record);e!=nil||ready.Record!=pending.Record||ready.Binding!=migrationFingerprint(next){t.Fatal("pending queue lost",e)}
  runner:=syncRunner{dir:root};if _,e=runner.ready();e!=nil{t.Fatal("legacy queue not migrated",e)}
+ autoRunner:=syncRunner{dir:root,auto:q}
+ if _,e=autoRunner.command(request{Op:"sync_auto_retry"},2000);e==nil{t.Fatal("unauthorized retry")}
+ if v,e:=autoRunner.command(request{Op:"sync_auto_retry"},1000);e!=nil||v.Phase!="retry_requested"{t.Fatal("manual retry failed",e)}
+ p,e:=q.progress(pending.Record);if e!=nil||p.Phase!="retry"||p.NextAttempt!=0||p.Attempts!=pendingProgress.Attempts||p.Error!=pendingProgress.Error{t.Fatal("manual retry changed pending identity",p,e)}
+ if got,e:=os.ReadFile(q.progressPath(m.Record));e!=nil||string(got)!=string(receiptBefore){t.Fatal("completed receipt changed during retry")}
+ if _,e=autoRunner.command(request{Op:"sync_auto_retry"},1000);e==nil{t.Fatal("manual retry rate limit missing")}
 }

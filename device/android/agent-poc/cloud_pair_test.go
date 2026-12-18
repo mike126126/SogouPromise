@@ -9,6 +9,7 @@ import (
  "path/filepath"
  "strings"
  "sync"
+ "sync/atomic"
  "testing"
  "time"
 
@@ -106,4 +107,28 @@ func TestPendingBindingRecovery(t *testing.T){
  if e=m.save(s);e!=nil{t.Fatal(e)}
  recovered,e:=newCloud(dir,cloudHTTP(roots));if e!=nil{t.Fatal(e)}
  recovered.restore();v:=waitPair(t,recovered,"bound");if !v.Bound||!v.Online||recovered.disk.Pending!=nil{t.Fatal("recovery failed")}
+}
+
+func TestRejectedVerificationRetainsBinding(t *testing.T){
+ dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
+ var denied atomic.Bool;denied.Store(true)
+ dev:=strings.Repeat("b",32);tok:=strings.Repeat("c",64)
+ ts:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if r.Header.Get("Authorization")!="Bearer "+tok{t.Error("credential changed");w.WriteHeader(401);return}
+  if denied.Load(){w.WriteHeader(401);return}
+  switch r.URL.Path{
+  case "/v2/device/status":json.NewEncoder(w).Encode(deviceReply{Device:dev,Bound:true})
+  case "/v2/device/identity":json.NewEncoder(w).Encode(map[string]string{"device_id":dev,"model":"E2"})
+  default:t.Error("unexpected endpoint");w.WriteHeader(404)
+  }
+ }));defer ts.Close()
+ m,e:=newCloud(dir,ts.Client());if e!=nil{t.Fatal(e)}
+ saved:=cloudDisk{Schema:1,Device:dev,Origin:ts.URL,Token:tok}
+ if e=m.save(saved);e!=nil{t.Fatal(e)}
+ m.restore();v:=waitPair(t,m,"bound");if !v.Bound||v.Online{t.Fatal("401 lost binding or reported online")}
+ var disk cloudDisk
+ if e=readPrivate(filepath.Join(dir,"cloud-binding.json"),&disk);e!=nil||disk!=saved{t.Fatal("401 changed identity")}
+ denied.Store(false)
+ if _,e=m.command(request{Op:"pair_verify"},1000);e!=nil{t.Fatal(e)}
+ v=waitPair(t,m,"bound");if !v.Bound||!v.Online{t.Fatal("original credentials did not recover")}
 }

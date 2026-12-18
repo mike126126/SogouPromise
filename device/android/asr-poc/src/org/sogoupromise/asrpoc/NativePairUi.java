@@ -61,7 +61,7 @@ final class NativePairUi {
     }
     private static final class Page {
         final Activity a;final ScrollView root;final LinearLayout content;
-        final EditText origin;final TextView status;final Button pair,verify,cancel,unbind,migrate;final ImageView qr;
+        final EditText origin;final TextView status;final Button pair,verify,cancel,unbind,migrate,retry;final ImageView qr;
         final TextView intro,heading,steps,serverHeading;final LinearLayout.LayoutParams statusParams;
         final Set<String> markers=new HashSet<>();boolean pollNeeded;
         boolean closed,busy,initial=true,qrReady,ownAttempt;String lastPng="",phase="";
@@ -105,6 +105,8 @@ final class NativePairUi {
                 .setNegativeButton("取消",null).setPositiveButton("更换服务器",(d,w)->call("pair_unbind",null,true)).show());
             migrate=button(inflate("fragment_guide"),"迁移服务器",true,bodyParams);
             migrate.setOnClickListener(v->migrationDialog());migrate.setVisibility(View.GONE);
+            retry=button(inflate("fragment_guide"),"重试同步",false,bodyParams);
+            retry.setOnClickListener(v->retrySync());retry.setVisibility(View.GONE);
             cancel.setVisibility(View.GONE);unbind.setVisibility(View.GONE);
             content.setFocusableInTouchMode(true);
         }
@@ -176,6 +178,19 @@ final class NativePairUi {
                     call("pair_migrate",value,true);
                 }).show();
         }
+        void retrySync(){
+            if(closed||busy)return;busy=true;retry.setEnabled(false);
+            Thread t=new Thread(()->{
+                String result;
+                try{
+                    JSONObject s=AgentProbe.request(new JSONObject().put("op","sync_auto_retry")).getJSONObject("sync");
+                    if(!"retry_requested".equals(s.optString("phase")))throw new IOException("Retry not accepted");
+                    result="已请求重试，录音笔空闲时继续同步";
+                }catch(Exception e){result="未能请求重试："+e.getMessage();}
+                final String text=result;
+                MAIN.post(()->{busy=false;if(!closed){status.setText(text);retry.setEnabled(true);}});
+            },"SogouRetrySync");t.setPriority(Thread.MIN_PRIORITY);t.start();
+        }
         void call(String op,String address,boolean confirmed){
             if(closed||busy)return;
             busy=true;
@@ -211,12 +226,13 @@ final class NativePairUi {
             cancel.setVisibility(phase.equals("starting")||phase.equals("ready")?View.VISIBLE:View.GONE);
             unbind.setVisibility(bound?View.VISIBLE:View.GONE);unbind.setEnabled(!running);
             migrate.setVisibility(bound?View.VISIBLE:View.GONE);migrate.setEnabled(!running&&!pending);
+            retry.setVisibility(bound?View.VISIBLE:View.GONE);retry.setEnabled(!running&&!pending);
             String text=bound?(online?"已绑定 · 在线":"已绑定 · 暂未确认在线"):pending?"正在确认绑定":phase.equals("ready")?"请使用 APP 扫码":running?"连接中":"尚未绑定";
             // Keep the consumer-facing page concise; detailed model compatibility
             // diagnostics remain in Agent status, not in the original-style guide.
             String message=v.optString("message","");
             String display=phase.equals("migrating")?"正在验证迁移…":bound?text:phase.equals("ready")?"请使用搜狗之约 APP 扫码":text;
-            if(bound&&!running&&message.contains("迁移"))display+="\n"+message;
+            if(bound&&!running&&(message.contains("迁移")||message.contains("认证未确认")))display+="\n"+message;
             if(!bound&&!running&&!message.isEmpty()&&!pending)display+="\n"+message;
             if(!display.contentEquals(status.getText()))status.setText(display);
             String png=v.optString("qr_png","");

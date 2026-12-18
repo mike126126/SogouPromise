@@ -1,6 +1,6 @@
 id=sogoupromise_agent_poc
 name=SogouPromise Agent (E2 experimental)
-version=0.19.8-poc
-versionCode=32
+version=0.19.9-poc
+versionCode=33
 author=SogouPromise
 description=Native recording dispatch, guarded local-transcript sync and verified server migration (protocol 0.19.3).
