@@ -63,6 +63,7 @@ func(r *syncRunner) save(p syncProgress)error{
  if e:=atomicJSON(r.path(),p);e!=nil{r.broken=true;return errors.New("sync persistence failed; restart required")};return nil
 }
 func(r *syncRunner) command(req request,uid uint32)(syncProgress,error){
+ if !androidMigrationRead(){return syncProgress{},errors.New("server migration busy")};defer androidMigrationGate.RUnlock()
  if r.auto!=nil{return r.autoCommand(req,uid)}
  r.mu.Lock();defer r.mu.Unlock()
  if r.broken{return syncProgress{},errors.New("sync state unavailable")}
@@ -107,6 +108,7 @@ func(r *syncRunner) connection(c *net.UnixConn){
  r.permittedConnection(c)
 }
 func(r *syncRunner) permittedConnection(c *net.UnixConn){
+ if !androidMigrationRead(){return};defer androidMigrationGate.RUnlock()
  c.SetDeadline(time.Now().Add(3*time.Second))
  reader:=bufio.NewReaderSize(c,maxFrame)
  raw,e:=reader.ReadSlice('\n');if e!=nil{return}

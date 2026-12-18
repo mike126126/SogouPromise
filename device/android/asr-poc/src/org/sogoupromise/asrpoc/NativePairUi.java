@@ -61,7 +61,7 @@ final class NativePairUi {
     }
     private static final class Page {
         final Activity a;final ScrollView root;final LinearLayout content;
-        final EditText origin;final TextView status;final Button pair,verify,cancel,unbind;final ImageView qr;
+        final EditText origin;final TextView status;final Button pair,verify,cancel,unbind,migrate;final ImageView qr;
         final TextView intro,heading,steps,serverHeading;final LinearLayout.LayoutParams statusParams;
         final Set<String> markers=new HashSet<>();boolean pollNeeded;
         boolean closed,busy,initial=true,qrReady,ownAttempt;String lastPng="",phase="";
@@ -99,9 +99,12 @@ final class NativePairUi {
             pair=button(guide,"生成二维码",true,bodyParams);verify=button(guide,"刷新",false,bodyParams);cancel=button(guide2,"取消扫码",false,bodyParams);unbind=button(guide2,"解除绑定",true,bodyParams);
             pair.setOnClickListener(v->begin());verify.setOnClickListener(v->call("pair_verify",null,false));
             cancel.setOnClickListener(v->call("pair_cancel",null,false));
-            unbind.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("解除绑定？")
-                .setMessage("仅解除本机与服务端的绑定，不删除录音。")
-                .setNegativeButton("取消",null).setPositiveButton("解除绑定",(d,w)->call("pair_unbind",null,true)).show());
+            unbind.setText("更换服务器");
+            unbind.setOnClickListener(v->new AlertDialog.Builder(a).setTitle("更换服务器？")
+                .setMessage("连接全新的服务实例，需要解除旧绑定并重新扫码。原录音不会删除。若只是更换域名或搬迁同一服务，请选择迁移服务器。")
+                .setNegativeButton("取消",null).setPositiveButton("更换服务器",(d,w)->call("pair_unbind",null,true)).show());
+            migrate=button(inflate("fragment_guide"),"迁移服务器",true,bodyParams);
+            migrate.setOnClickListener(v->migrationDialog());migrate.setVisibility(View.GONE);
             cancel.setVisibility(View.GONE);unbind.setVisibility(View.GONE);
             content.setFocusableInTouchMode(true);
         }
@@ -159,6 +162,20 @@ final class NativePairUi {
             try{((android.view.inputmethod.InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(origin.getWindowToken(),0);}catch(Exception ignored){}
             ownAttempt=true;call("pair_start",address,false);
         }
+        void migrationDialog(){
+            if(busy||closed)return;
+            EditText input=new EditText(a);input.setSingleLine(true);
+            input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
+            input.setText(origin.getText());input.selectAll();
+            new AlertDialog.Builder(a).setTitle("迁移服务器")
+                .setMessage("只更改 HTTPS 地址，保留绑定、已同步录音和未完成任务。请先停止原服务并完整迁移数据。")
+                .setView(input).setNegativeButton("取消",null)
+                .setPositiveButton("验证并迁移",(d,w)->{
+                    String value=input.getText().toString().trim();
+                    if(!value.startsWith("https://")){status.setText("请输入完整 HTTPS 地址");return;}
+                    call("pair_migrate",value,true);
+                }).show();
+        }
         void call(String op,String address,boolean confirmed){
             if(closed||busy)return;
             busy=true;
@@ -166,15 +183,17 @@ final class NativePairUi {
             Thread t=new Thread(()->{
                 JSONObject reply=null;String failure=null;
                 try{
-                    if(address!=null)AgentProbe.request(new JSONObject().put("op","pair_config").put("origin",address));
-                    reply=AgentProbe.request(new JSONObject().put("op",op).put("confirm",confirmed)).getJSONObject("pair");
+                    if(address!=null&&!"pair_migrate".equals(op))AgentProbe.request(new JSONObject().put("op","pair_config").put("origin",address));
+                    JSONObject request=new JSONObject().put("op",op).put("confirm",confirmed);
+                    if("pair_migrate".equals(op))request.put("origin",address);
+                    reply=AgentProbe.request(request).getJSONObject("pair");
                 }catch(Exception e){failure=e.getMessage();}
                 final JSONObject value=reply;final String error=failure;
                 MAIN.post(()->{
                     busy=false;
                     if(closed){if(ownAttempt)cancelLater();return;}
                     if(value!=null)render(value);
-                    else{pollNeeded=false;status.setText("连接失败，请刷新重试");pair.setEnabled(true);verify.setEnabled(true);}
+                    else{pollNeeded=false;status.setText("连接失败，请刷新重试"+(error==null?"":"\n"+error));pair.setEnabled(true);verify.setEnabled(true);migrate.setEnabled(true);}
                     MAIN.removeCallbacks(refresh);if(pollNeeded)MAIN.postDelayed(refresh,2000);
                 });
             },"SogouPairUI");t.setPriority(Thread.MIN_PRIORITY);t.start();
@@ -182,20 +201,22 @@ final class NativePairUi {
         void render(JSONObject v){
             boolean bound=v.optBoolean("bound"),online=v.optBoolean("online");phase=v.optString("state");
             boolean pending=phase.equals("recovering")||phase.equals("binding");
-            boolean running=phase.equals("starting")||phase.equals("ready")||phase.equals("checking")||phase.equals("cancelling")||phase.equals("unbinding")||phase.equals("binding");
+            boolean running=phase.equals("starting")||phase.equals("ready")||phase.equals("checking")||phase.equals("cancelling")||phase.equals("unbinding")||phase.equals("binding")||phase.equals("migrating");
             pollNeeded=running;
-            if(initial){origin.setText(v.optString("server_origin"));initial=false;}
+            if(initial||bound){origin.setText(v.optString("server_origin"));initial=false;}
             pair.setVisibility(bound?View.GONE:View.VISIBLE);
             origin.setEnabled(!bound&&!pending&&!running);
             pair.setEnabled(!bound&&!pending&&!running);
             verify.setEnabled(!running);
             cancel.setVisibility(phase.equals("starting")||phase.equals("ready")?View.VISIBLE:View.GONE);
             unbind.setVisibility(bound?View.VISIBLE:View.GONE);unbind.setEnabled(!running);
+            migrate.setVisibility(bound?View.VISIBLE:View.GONE);migrate.setEnabled(!running&&!pending);
             String text=bound?(online?"已绑定 · 在线":"已绑定 · 暂未确认在线"):pending?"正在确认绑定":phase.equals("ready")?"请使用 APP 扫码":running?"连接中":"尚未绑定";
             // Keep the consumer-facing page concise; detailed model compatibility
             // diagnostics remain in Agent status, not in the original-style guide.
             String message=v.optString("message","");
-            String display=bound?text:phase.equals("ready")?"请使用搜狗之约 APP 扫码":text;
+            String display=phase.equals("migrating")?"正在验证迁移…":bound?text:phase.equals("ready")?"请使用搜狗之约 APP 扫码":text;
+            if(bound&&!running&&message.contains("迁移"))display+="\n"+message;
             if(!bound&&!running&&!message.isEmpty()&&!pending)display+="\n"+message;
             if(!display.contentEquals(status.getText()))status.setText(display);
             String png=v.optString("qr_png","");

@@ -154,6 +154,9 @@ func(m *cloudManager)command(r request,uid uint32)(pairView,error){
  }
  if m.active{return pairView{},errors.New("binding operation busy")}
  switch r.Op{
+ case "pair_migrate":
+  if !r.Confirm{return pairView{},errors.New("请确认服务器迁移")}
+  if e:=m.startMigrationLocked(r.Origin);e!=nil{return pairView{},e}
  case "pair_config":
   if m.disk.Pending!=nil||m.disk.Token!=""{return pairView{},errors.New("unbind first")}
   origin,e:=canonicalServerOrigin(r.Origin);if e!=nil{return pairView{},e}

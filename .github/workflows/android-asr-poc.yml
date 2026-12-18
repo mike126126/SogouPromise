@@ -78,7 +78,7 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="31" android:versionName="0.19.7-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="32" android:versionName="0.19.8-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
@@ -131,7 +131,7 @@ jobs:
           mkdir -p "$W/src" "$W/module/bin"
           cp "$SRC/"*.go "$SRC/go.mod" "$SRC/go.sum" "$W/src/"
           # Direct reuse of the existing, proven E1 pairing protocol and trust roots.
-          for f in pair.go compact.go server_config.go public_roots.go public_roots.pem; do cp "$E1/$f" "$W/src/"; done
+          for f in pair.go compact.go server_config.go public_roots.go public_roots.pem server_migration_common.go server_migration_common_test.go; do cp "$E1/$f" "$W/src/"; done
           cd "$W/src"
           go test -race -v ./...
           go vet ./...
@@ -160,9 +160,9 @@ jobs:
           bash -n "$W/module/customize.sh"
           bash -n "$W/module/uninstall.sh"
           (cd "$W/module" && zip -qr "$OUT/SogouPromise-Agent-Magisk.zip" .)
-          cp "$SRC/install-auto-sync-test.sh" "$OUT/"
-          bash -n "$OUT/install-auto-sync-test.sh"
-          (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt SogouPromise-Agent-Magisk.zip install-auto-sync-test.sh > SHA256SUMS)
+          cp "$SRC/install-server-migration.sh" "$OUT/"
+          bash -n "$OUT/install-server-migration.sh"
+          (cd "$OUT" && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt SogouPromise-Agent-Magisk.zip install-server-migration.sh > SHA256SUMS)
       - name: Test live caption status policy
         shell: bash
         run: |
@@ -172,17 +172,9 @@ jobs:
           java -cp "$T" org.sogoupromise.asrpoc.LiveCaptionStatusTest
           javac -encoding UTF-8 -d "$T" device/android/asr-poc/src/org/sogoupromise/asrpoc/LiveLanguage.java device/android/asr-poc/tests/LiveLanguageTest.java
           java -cp "$T" org.sogoupromise.asrpoc.LiveLanguageTest
-      - name: Package APK-only live caption status preview
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p offline-live-output
-          cp asr-output/SogouPromise-ASR-Probe.apk asr-output/SIGNER.txt offline-live-output/
-          cp device/android/agent-poc/install-live-language-test.sh offline-live-output/
-          bash -n offline-live-output/install-live-language-test.sh
-          (cd offline-live-output && sha256sum SogouPromise-ASR-Probe.apk SIGNER.txt install-live-language-test.sh > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-E2-v0.19.7-Language-Recovery-Preview
-          path: offline-live-output/
-          retention-days: 7
+          name: SogouPromise-E2-v0.19.8-Server-Migration-Preview
+          path: asr-output/
+          if-no-files-found: error
+          retention-days: 14

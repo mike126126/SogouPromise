@@ -1,6 +1,6 @@
 id=sogoupromise_agent_poc
 name=SogouPromise Agent (E2 experimental)
-version=0.19.3-poc
-versionCode=22
+version=0.19.8-poc
+versionCode=32
 author=SogouPromise
-description=Native recording dispatch, HTTPS pairing, opt-in guarded automatic local-transcript sync (preview).
+description=Native recording dispatch, guarded local-transcript sync and verified server migration (protocol 0.19.3).

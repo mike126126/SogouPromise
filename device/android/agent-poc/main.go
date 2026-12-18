@@ -186,10 +186,11 @@ func handle(s *state,dir string,r request,uid uint32)response{
 }
 func serve()error{
  if os.Getuid()!=workerUID||os.Getgid()!=workerUID{return errors.New("worker must be unprivileged")}
+ // Acquire the exclusive agent socket before recovering any interrupted migration.
+ l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:socket,Net:"unix"});if e!=nil{return e};defer l.Close()
+ if e=migrationRecover(stateDir);e!=nil{return errors.New("server migration recovery failed")}
  s,e:=load(stateDir);if e!=nil{return e}
  cloud,ce:=newCloud(stateDir,cloudHTTP(publicRootPool()));if ce!=nil{log.Print("Cloud binding unavailable; local tasks remain active")}else{cloud.restore()}
- // Abstract Unix socket, no TCP listener. Verify client UID using SO_PEERCRED.
- l,e:=net.ListenUnix("unix",&net.UnixAddr{Name:socket,Net:"unix"});if e!=nil{return e};defer l.Close()
  spool,se:=startSpool(stateDir);if se!=nil{log.Print("Private sync spool unavailable; local tasks remain active")}else{defer spool.Close()}
  var runner,autoRunner *syncRunner
  if cloud!=nil{

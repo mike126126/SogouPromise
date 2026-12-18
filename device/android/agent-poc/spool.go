@@ -86,6 +86,7 @@ func receiveSpoolMode(c *net.UnixConn,dir,root string,q *autoQueue){
  c.SetDeadline(time.Now().Add(5*time.Second))
  respond:=func(v spoolAck){_ =c.SetWriteDeadline(time.Now().Add(3*time.Second));_ =json.NewEncoder(c).Encode(v)}
  fail:=func(msg string){respond(spoolAck{Error:msg})}
+ if !androidMigrationRead(){fail("server migration busy");return};defer androidMigrationGate.RUnlock()
  r:=bufio.NewReaderSize(c,maxFrame)
  var v spoolOffer
  line,e:=r.ReadSlice('\n');if e!=nil{fail("invalid offer");return}
