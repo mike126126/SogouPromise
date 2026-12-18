@@ -158,6 +158,7 @@ Item {
                     root.applyStatus(v)
                     if(action==="config"||action==="migrate"){root.editorOpen=false;root.confirmation=""}
                     if(action==="sync/history"){root.refreshSync();root.navigate(1,"")}
+                    if(action==="sync/retry"){root.refreshSync();root.message="已请求重试，空闲后继续同步"}
                 }else root.errMessage=v.error||"操作失败，请稍后重试"
             }catch(e){root.errMessage="后台未响应，请稍后重试"}
         }
@@ -281,9 +282,10 @@ Item {
         Column{
             x:12;y:10;width:296;spacing:8
             Text{width:parent.width;wrapMode:Text.Wrap;color:"#F5F3EE";font.pixelSize:20;text:root.mode===1?root.syncMessage():root.mode===5?"历史录音同步":"本地存储空间"}
-            Loader{width:parent.width;height:root.mode===1?65:0;active:root.mode===1;sourceComponent:plainAction;onLoaded:{item.title="上传队列  ›";item.tapped.connect(function(){root.navigate(9,"")})}}
+            Loader{width:parent.width;height:root.mode===1?48:0;active:root.mode===1;sourceComponent:plainAction;onLoaded:{item.title="上传队列  ›";item.tapped.connect(function(){root.navigate(9,"")})}}
             Text{visible:root.mode===1;width:parent.width;color:"#A5ADB7";font.pixelSize:16;text:"待同步 "+root.queueCount("pending")+" · 已完成 "+root.queueCount("synced")+" · 需检查 "+root.queueCount("blocked")}
-            Loader{width:parent.width;height:root.mode===1?60:0;active:root.mode===1;sourceComponent:plainAction;onLoaded:{item.title="历史录音同步  ›";item.tapped.connect(function(){root.navigate(5,"")})}}
+            Loader{width:parent.width;height:root.mode===1?48:0;active:root.mode===1;sourceComponent:plainAction;onLoaded:{item.title="历史录音同步  ›";item.tapped.connect(function(){root.navigate(5,"")})}}
+            Loader{width:parent.width;height:active?44:0;active:root.mode===1&&root.bound&&root.syncValid&&root.syncView.ready;sourceComponent:plainAction;onLoaded:{item.title="重试同步";item.tapped.connect(function(){root.control("sync/retry",{})})}}
             Loader{width:parent.width;height:root.mode===5?60:0;active:root.mode===5;sourceComponent:plainAction;onLoaded:{item.title=root.syncView.history?"已启用历史同步":"同步全部历史录音";item.tapped.connect(function(){if(root.bound&&root.syncView.ready&&!root.syncView.history&&!root.busy)root.confirmation="sync/history";else root.message="请先绑定并等待后台就绪"})}}
             Text{visible:root.mode===5;width:parent.width;wrapMode:Text.Wrap;color:"#A5ADB7";font.pixelSize:16;text:"默认仅同步新录音，手动确认后才补传历史录音。"}
             Text{visible:root.mode===6;color:"#F5F3EE";font.pixelSize:23;text:root.percent<0?"容量暂不可用":root.usedGB.toFixed(1)+" / "+root.totalGB.toFixed(1)+" GB ("+root.percent+"%)"}

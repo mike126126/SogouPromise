@@ -69,6 +69,11 @@ func newUploadClient(base, token string, roots *x509.CertPool)(*uploadClient,err
 func (c *uploadClient) close(){c.client.CloseIdleConnections()}
 type requestFailure struct { status int; retry bool }
 func (e requestFailure) Error()string{return fmt.Sprintf("upload HTTP %d",e.status)}
+// Fixed stage names only: never include response bodies, URLs or credentials.
+type uploadStepError struct{step string; err error}
+func(e uploadStepError) Error()string{return e.step+": "+e.err.Error()}
+func(e uploadStepError) Unwrap()error{return e.err}
+func uploadHTTPStage(err error)(string,int){var h requestFailure;var step uploadStepError;if !errors.As(err,&h){return "",0};if errors.As(err,&step){return step.step,h.status};return "upload",h.status}
 func (c *uploadClient) call(ctx context.Context, action string, id uploadIdentity, input any)(uploadReply,error){
  var reply uploadReply
  var payload []byte
@@ -93,7 +98,7 @@ func (c *uploadClient) call(ctx context.Context, action string, id uploadIdentit
  if e!=nil{if ctx.Err()!=nil{return reply,ctx.Err()};return reply,errors.New("HTTPS request failed")}
  defer resp.Body.Close()
  if resp.StatusCode!=http.StatusOK{
-  code:=resp.StatusCode;return reply,requestFailure{code,code==408||code==409||code==429||code>=500}
+  code:=resp.StatusCode;return reply,uploadStepError{action,requestFailure{code,code==408||code==409||code==429||code>=500}}
  }
  raw,e:=io.ReadAll(io.LimitReader(resp.Body,16385));if e!=nil{return reply,errors.New("incomplete server response")};if len(raw)>16384{return reply,errors.New("oversize server response")}
  dec:=json.NewDecoder(bytes.NewReader(raw));dec.DisallowUnknownFields()
@@ -220,12 +225,15 @@ func invalidateSource(s *state,a *asset,persist func(*state)error)error{
  return errSourceChanged
 }
 // Backoff for transport/network failures, never spin or occupy recorder threads.
-// Permanent auth/HTTP failures wait for reconfiguration. The production
-// binding/scheduler will use this on the same single transfer worker.
+// Retain immutable queue identity on every error. Non-retryable HTTP
+// responses are probed at a slower rate rather than latching forever.
 func retryDelay(attempt int, e error)(time.Duration,bool){
  if errors.Is(e,errRecordingBusy)||errors.Is(e,errSourceChanged){return 3*time.Second,true}
  var h requestFailure
- if errors.As(e,&h){if h.status==507{return 30*time.Second,true};if !h.retry{return 0,false}}
+ if errors.As(e,&h){
+  if h.status==507{return 30*time.Second,true}
+  if !h.retry{if attempt<0{attempt=0};if attempt>4{attempt=4};wait:=30*time.Second*time.Duration(1<<uint(attempt));if wait>5*time.Minute{wait=5*time.Minute};return wait,true}
+ }
  if attempt<0{attempt=0};if attempt>6{attempt=6}
  return time.Second*time.Duration(1<<uint(attempt))*2,true
 }
@@ -236,12 +244,14 @@ func retryDelay(attempt int, e error)(time.Duration,bool){
 type transferSchedule struct {
  failures int
  next time.Time
- blocked bool
+ blocked bool // reserved for explicit non-HTTP fatal conditions
+ lastError error
 }
 func (s *transferSchedule) tick(now time.Time,fn func()error)(bool,error){
  if s.blocked||now.Before(s.next){return false,nil}
  e:=fn()
- if e==nil{s.failures=0;s.next=time.Time{};return true,nil}
+ if e==nil{s.failures=0;s.next=time.Time{};s.lastError=nil;return true,nil}
+ s.lastError=e
  wait,retry:=retryDelay(s.failures,e)
  if !retry{s.blocked=true;return true,e}
  s.next=now.Add(wait)

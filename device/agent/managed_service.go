@@ -228,11 +228,11 @@ func(m *managedService)verifyBinding(ctx context.Context,id uint64,s managedDisk
   code,r,err:=devicePost(ctx,c,"/v2/device/status",s.Device);c.close()
   m.mu.Lock()
   if m.op==id&&m.disk.Generation==s.Generation{
-   m.online=err==nil&&(code==401||(code==200&&r.Bound&&r.Device==s.Device))
-   if err==nil&&code==200&&r.Bound&&r.Device==s.Device{msg="服务器连接正常"}else if err==nil&&code==401{
-    next,e:=forgetManaged(m.disk)
-    if e==nil{e=m.commitLocked(next)}
-    if e==nil{msg="服务器已解绑，请重新绑定"}else{msg="解绑状态保存失败"}
+   m.online=err==nil&&code==200&&r.Bound&&r.Device==s.Device
+   if m.online{msg="服务器连接正常"}else if err==nil&&(code==401||code==403){
+    // The server still enforces revocation. A transient gateway 401/403
+    // cannot prove revocation, so only explicit unbind/forget clears state.
+    msg=fmt.Sprintf("服务器认证未确认（HTTP %d），保留本机绑定",code)
    }
   }
   m.mu.Unlock()
@@ -333,6 +333,9 @@ func(m *managedService)ServeHTTP(w http.ResponseWriter,r *http.Request){
  case "/control/unbind":
   m.migrationResult=""
   if !v.Confirm{err=errors.New("请确认解绑")}else{err=m.unbindLocked()}
+ case "/control/sync/retry":
+  if m.live==nil||m.disk.Token==""||m.disk.Pending!=nil||m.phase=="unbinding"{err=errors.New("请先完成绑定");break}
+  if !m.live.requestRetry(m.disk.Generation,time.Now()){err=errors.New("请稍后再重试")}
  case "/control/sync/history":
   if m.live==nil||!v.Confirm||m.disk.Token==""||m.disk.Pending!=nil{err=errors.New("请先完成绑定并确认历史录音上传");break}
   m.live.requestHistory(m.disk.Generation)

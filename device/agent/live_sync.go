@@ -47,6 +47,8 @@ type liveControl struct {
  last, idleSince time.Time
  view liveView
  historyGeneration string
+ retryGeneration string
+ retryRequestedAt time.Time
  library deviceLibraryView
  fileRequest *fileRequest
 }
@@ -76,6 +78,14 @@ func(c *liveControl) status()liveView{c.mu.Lock();v:=c.view;c.mu.Unlock();v.Reco
 func(c *liveControl) publish(v liveView){c.mu.Lock();c.view=v;c.mu.Unlock()}
 func(c *liveControl) requestHistory(g string){c.mu.Lock();c.historyGeneration=g;c.mu.Unlock()}
 func(c *liveControl) wantsHistory(g string)bool{c.mu.Lock();defer c.mu.Unlock();return c.historyGeneration==g}
+func(c *liveControl) requestRetry(g string,now time.Time)bool{c.mu.Lock();defer c.mu.Unlock();if g==""||now.Sub(c.retryRequestedAt)<5*time.Second{return false};c.retryGeneration=g;c.retryRequestedAt=now;return true}
+func(c *liveControl) takeRetry(g string)bool{c.mu.Lock();defer c.mu.Unlock();ok:=c.retryGeneration==g;c.retryGeneration="";return ok}
+func retryBinding(ctx context.Context,c *uploadClient,device string)error{
+ code,v,e:=devicePost(ctx,c,"/v2/device/status",device);if e!=nil{return e}
+ if code!=200{return uploadStepError{"binding",requestFailure{code,code==408||code==429||code>=500}}}
+ if !v.Bound||v.Device!=device{return errors.New("binding verification response mismatch")};return nil
+}
+func retryMessage(err error, next,timeNow time.Time)(string,string){code,msg:=liveDescribe(err);if next.After(timeNow){sec:=int((next.Sub(timeNow)+time.Second-1)/time.Second);msg+=fmt.Sprintf(" · %d 秒后重试",sec)};return code,msg}
 func recorderMessage(s string)string{
  switch s{case "recording":return "录音中，暂缓同步";case "paused":return "录音已暂停，等待录音完成";case "saving":return "等待录音保存及文件稳定";default:return "录音状态未确认，安全暂停同步"}
 }
@@ -201,8 +211,10 @@ func liveDescribe(e error)(string,string){
  if errors.Is(e,errSourceChanged){return "source_changed","文件已变化，保留队列，等待检查"}
  var f requestFailure
  if errors.As(e,&f){
-  switch f.status{case 401,403:return "auth","绑定或服务器授权失效，请检查绑定";case 409:return "conflict","服务器文件状态冲突，等待重新核对";case 429:return "rate_limit","服务器限流，稍后重试";case 507:return "server_storage","服务器暂存空间不足，录音已保留，稍后重试"}
-  return "server_error",fmt.Sprintf("服务器返回 HTTP %d，稍后重试",f.status)
+  step,_:=uploadHTTPStage(e);stage:=map[string]string{"binding":"绑定核验","register":"录音登记","status":"进度查询","chunk":"音频传输","commit":"文件验证"}[step];if stage==""{stage="同步"}
+  prefix:=fmt.Sprintf("%s HTTP %d：",stage,f.status)
+  switch f.status{case 401:return "auth",prefix+"认证未通过，保留绑定";case 403:return "auth",prefix+"请求被拒绝，保留队列";case 409:return "conflict",prefix+"文件状态冲突，等待核对";case 413:return "request_size",prefix+"上传大小受限";case 429:return "rate_limit",prefix+"服务器限流";case 507:return "server_storage",prefix+"服务器存储不足"}
+  return "server_error",prefix+"服务器请求未成功"
  }
  if errors.Is(e,context.Canceled)||errors.Is(e,context.DeadlineExceeded)||errors.Is(e,errSyncOffline)||e.Error()=="HTTPS request failed"{return "network","服务器暂不可达，队列保留"}
  return "error","同步未确认，队列保留并重试"
@@ -222,7 +234,7 @@ func liveRegister(ctx context.Context,c *uploadClient,device string,r *record)er
  req.Header.Set("Content-Type","application/json");req.Header.Set("Authorization","Bearer "+c.token)
  res,e:=c.client.Do(req);if e!=nil{if ctx.Err()!=nil{return ctx.Err()};return errSyncOffline}
  defer res.Body.Close()
- if res.StatusCode!=200{return requestFailure{res.StatusCode,res.StatusCode==408||res.StatusCode==409||res.StatusCode==429||res.StatusCode>=500}}
+ if res.StatusCode!=200{return uploadStepError{"register",requestFailure{res.StatusCode,res.StatusCode==408||res.StatusCode==409||res.StatusCode==429||res.StatusCode>=500}}}
  var reply struct{Record string `json:"record_id"`}
  raw,e:=io.ReadAll(io.LimitReader(res.Body,8193));if e!=nil||len(raw)>8192||json.Unmarshal(raw,&reply)!=nil||reply.Record!=r.ID{return errors.New("invalid live record acknowledgement")}
  return nil
@@ -360,10 +372,13 @@ func(m *managedService) liveWorker(db,sqlite,rootArg,proc string,out io.Writer){
    }
    if client==nil{client,e=m.dial(b.Origin,b.Token);if e!=nil{publish("tls","服务器证书或地址不可用，文件保留",true);return}}
    item:=candidates[0];r:=elig.Records[item.RecordID]
-   if schedule.blocked{publish("auth","上传权限未确认，请检查服务器或重新绑定",true);return}
-   if time.Now().Before(schedule.next){return}
+   if m.live.takeRetry(b.Generation){schedule.next=time.Time{};schedule.blocked=false}
+   if schedule.blocked||time.Now().Before(schedule.next){if schedule.lastError!=nil{code,msg:=retryMessage(schedule.lastError,schedule.next,time.Now());publish(code,msg,true)};return}
    publish("uploading","正在同步 "+item.Format,true)
    ran,er:=schedule.tick(time.Now(),func()error{
+    if libraryHTTP(schedule.lastError,401)||libraryHTTP(schedule.lastError,403){
+     if e:=guarded(m.ctx,guard,func(ctx context.Context)error{return retryBinding(ctx,client,b.Device)});e!=nil{return e}
+    }
     if !registered[r.ID]{
      if e:=guarded(m.ctx,guard,func(ctx context.Context)error{return liveRegister(ctx,client,b.Device,r)});e!=nil{return e}
      registered[r.ID]=true
@@ -376,11 +391,13 @@ func(m *managedService) liveWorker(db,sqlite,rootArg,proc string,out io.Writer){
      schedule=transferSchedule{};candidates=nil
      publish("idle","云端录音已删除，本地录音保留",true);return
     }
-    code,msg:=liveDescribe(er)
-    if item.Format=="wav"&&r.MP3!=nil{msg="原始录音后台备份暂缓 · 主录音同步状态不受影响"}
+    if libraryHTTP(er,401)||libraryHTTP(er,403){delete(registered,r.ID)}
+    code,msg:=retryMessage(er,schedule.next,time.Now())
+    if item.Format=="wav"&&r.MP3!=nil{msg="原始录音备份："+msg}
     if errors.Is(er,errSourceChanged){obs=map[string]observation{};if item.Asset==primaryAsset(r){if saved:=d.Queue.Records[r.ID];saved!=nil{saved.Note="source_changed"}};if e=liveSave(path,d);e!=nil{d=nil;publish("storage","队列保存失败，暂停同步",false);return}}
     publish(code,msg,true)
-    fmt.Fprintf(out,"%s LIVE_RETRY reason=%s\n",time.Now().Format(time.RFC3339Nano),code)
+    stage,status:=uploadHTTPStage(er);if stage==""{stage="local"}
+    fmt.Fprintf(out,"%s LIVE_RETRY reason=%s stage=%s http=%d retry_after_s=%d row=%d format=%s\n",time.Now().Format(time.RFC3339Nano),code,stage,status,int(time.Until(schedule.next)/time.Second),r.OEMID,item.Format)
    }else if ran{
     delay=20*time.Millisecond
     if verified(item.Asset)||item.Asset.ConfirmedOffset<=chunkSize||item.Asset.ConfirmedOffset%(8<<20)==0 {fmt.Fprintf(out,"%s LIVE_PROGRESS row=%d format=%s offset=%d size=%d verified=%t\n",time.Now().Format(time.RFC3339Nano),r.OEMID,item.Format,item.Asset.ConfirmedOffset,item.Asset.Size,verified(item.Asset))}

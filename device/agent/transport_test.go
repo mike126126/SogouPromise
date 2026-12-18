@@ -52,8 +52,9 @@ func TestAutomaticRetrySchedule(t *testing.T){
  if tried,_:=q.tick(now.Add(2*time.Second),failure);!tried||calls!=2{t.Fatal("retry did not run")}
  if tried,_:=q.tick(now.Add(5*time.Second),failure);tried{t.Fatal("exponential backoff ignored")}
  if tried,e:=q.tick(now.Add(6*time.Second),func()error{return nil});!tried||e!=nil||q.failures!=0{t.Fatal("retry recovery failed")}
- if tried,_:=q.tick(now.Add(7*time.Second),func()error{return requestFailure{401,false}});!tried||!q.blocked{t.Fatal("auth not blocked")}
- if tried,_:=q.tick(now.Add(time.Hour),failure);tried{t.Fatal("auth failure retried")}
+ if tried,_:=q.tick(now.Add(7*time.Second),func()error{return requestFailure{401,false}});!tried||q.blocked{t.Fatal("auth permanently blocked")}
+ if tried,_:=q.tick(now.Add(36*time.Second),failure);tried{t.Fatal("auth retried too early")}
+ if tried,e:=q.tick(now.Add(37*time.Second),func()error{return nil});!tried||e!=nil||q.lastError!=nil{t.Fatal("auth recovery failed")}
 }
 
 func TestServerStoragePressureRetry(t *testing.T){
@@ -62,4 +63,20 @@ func TestServerStoragePressureRetry(t *testing.T){
  if tried,e:=q.tick(now,func()error{return requestFailure{507,true}});!tried||e==nil||q.blocked{t.Fatal("storage pressure blocked uploads permanently")}
  if tried,_:=q.tick(now.Add(29*time.Second),func()error{return nil});tried{t.Fatal("premature storage retry")}
  if tried,e:=q.tick(now.Add(30*time.Second),func()error{return nil});!tried||e!=nil||q.failures!=0{t.Fatal("storage recovery failed")}
+}
+
+func TestRetryAllHTTPFailuresBounded(t *testing.T){
+ for _,code:=range []int{400,401,403,404,413,415,422}{
+  for i:=0;i<20;i++{d,ok:=retryDelay(i,uploadStepError{"chunk",requestFailure{code,false}});if !ok||d<30*time.Second||d>5*time.Minute{t.Fatalf("unbounded retry HTTP %d: %v",code,d)}}
+  q:=transferSchedule{};now:=time.Now();q.tick(now,func()error{return uploadStepError{"chunk",requestFailure{code,false}}})
+  if q.blocked||q.lastError==nil{t.Fatal("lost recoverable failure")}
+  stage,status:=uploadHTTPStage(q.lastError);if stage!="chunk"||status!=code{t.Fatal("stage or HTTP lost")}
+  if ran,e:=q.tick(q.next,func()error{return nil});!ran||e!=nil||q.lastError!=nil||q.failures!=0{t.Fatal("retry failed")}
+ }
+}
+func TestManualRetryIsCoalescedAndGenerationScoped(t *testing.T){
+ c:=newLiveControl();now:=time.Now()
+ if !c.requestRetry("old",now)||c.requestRetry("old",now.Add(time.Second)){t.Fatal("retry rate limit failed")}
+ if c.takeRetry("new")||c.takeRetry("old"){t.Fatal("stale generation request reused")}
+ if !c.requestRetry("new",now.Add(5*time.Second))||!c.takeRetry("new")||c.takeRetry("new"){t.Fatal("retry not consumed once")}
 }

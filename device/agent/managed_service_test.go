@@ -124,13 +124,14 @@ func TestManagedQRRefreshCancelAndOfflineRevocation(t *testing.T) {
  for i:=0;i<250;i++{mu.Lock();done:=cancelled[first]&&cancelled[second];mu.Unlock();if done{break};time.Sleep(20*time.Millisecond)}
  mu.Lock();done:=cancelled[first]&&cancelled[second];mu.Unlock();if !done{t.Fatal("QR cancellation not delivered")}
  m.mu.Lock();if len(m.png)!=0||m.phase!="unbound"{m.mu.Unlock();t.Fatal("stale QR")};st.Token=strings.Repeat("f",64);e=m.commitLocked(st);m.mu.Unlock();if e!=nil{t.Fatal(e)}
- // Offline status cannot revoke a saved credential; only the authenticated
- // configured TLS endpoint's definitive 401 can clear it.
+ // Offline or rejected status must preserve credentials and generation.
+ // Explicit unbind remains covered by TestManagedPendingRecoveryAndUnbind.
  m.dial=func(string,string)(*uploadClient,error){return nil,os.ErrNotExist}
  m.mu.Lock();id,c:=m.beginLocked(time.Second);m.mu.Unlock();m.verifyBinding(c,id,st)
  offline,e:=readManaged(dir);if e!=nil||offline.Token!=st.Token{t.Fatal("offline binding lost")}
  m.dial=func(origin,tok string)(*uploadClient,error){return newUploadClient(origin,tok,roots)}
  m.mu.Lock();id,c=m.beginLocked(time.Second);m.mu.Unlock();m.verifyBinding(c,id,st)
- revoked,e:=readManaged(dir);if e!=nil||revoked.Token!=""||revoked.Device!=st.Device{t.Fatal("remote revocation not persisted")}
- t.Log("PASS: QR refresh invalidates prior worker, cancel removes both sessions, offline preserves binding, remote revoke clears token only")
+ revoked,e:=readManaged(dir);if e!=nil||revoked!=st{t.Fatal("status 401 destroyed binding or queue generation")}
+ m.mu.Lock();online:=m.online;m.mu.Unlock();if online{t.Fatal("401 incorrectly reported online")}
+ t.Log("PASS: QR refresh/cancel, offline and HTTP 401 preserve binding; revoked server credentials cannot authenticate")
 }

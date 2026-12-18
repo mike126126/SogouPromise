@@ -48,7 +48,7 @@ jobs:
           (cd e1-migration-output && sha256sum e1-agent CloudPanel.qml server-migration.md SOURCE_COMMIT > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-E1-Server-Migration-Components
+          name: SogouPromise-E1-Sync-Recovery-Components
           path: e1-migration-output/
           if-no-files-found: error
           retention-days: 14
