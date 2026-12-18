@@ -156,7 +156,7 @@ func(t *webRuntime) ServeHTTP(w http.ResponseWriter,r *http.Request){
  case "/v1/admin/settings/fnos-folders":
   if r.Method=="GET"{t.fnosFolderList(w,r);return}
  }
- if t.s.phaseB==nil&&(strings.HasPrefix(r.URL.Path,"/v1/uploads/")||r.URL.Path=="/v3/sync/record"||r.URL.Path=="/v2/pair/start"||r.URL.Path=="/v2/admin/pair/approve"||r.URL.Path=="/v1/devices/enroll"){
+ if t.s.phaseB==nil&&(strings.HasPrefix(r.URL.Path,"/v1/uploads/")||r.URL.Path=="/v3/sync/record"||strings.HasPrefix(r.URL.Path,"/v3/android/")||r.URL.Path=="/v2/pair/start"||r.URL.Path=="/v2/admin/pair/approve"||r.URL.Path=="/v1/devices/enroll"){
   http.Error(w,"configure verified private storage first",503);return
  }
  t.handler.ServeHTTP(w,r)

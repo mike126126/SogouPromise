@@ -111,7 +111,7 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/v1/admin/login", "/v2/admin/pair/approve", "/v1/admin/devices/revoke",
 		"/v2/pair/start", "/v2/pair/poll", "/v2/pair/cancel", "/v1/devices/enroll",
-		"/v2/device/status", "/v2/device/unbind",
+		"/v2/device/status", "/v2/device/identity", "/v2/device/unbind",
 		"/v1/uploads/status", "/v1/uploads/chunk", "/v1/uploads/commit":
 		p.api.ServeHTTP(w, r)
 	case "/v1/admin/devices":
@@ -128,6 +128,10 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.api.session(w, r)
 	case "/v3/sync/record":
 		p.api.registerRecord(w, r)
+	case "/v3/android/record":
+		p.api.androidRegister(w,r)
+	case "/v3/android/transcript":
+		p.api.androidTranscript(w,r)
 	case "/v1/admin/records", "/v1/admin/record", "/v1/admin/records/action",
 		"/v1/admin/records/audio", "/v1/admin/records/commands", "/v1/admin/records/categories", "/v1/admin/devices/library-status",
 		"/v3/device/library", "/v3/device/library/record", "/v3/device/library/audio",

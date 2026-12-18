@@ -77,7 +77,7 @@ func (b *stageB) discover()error{
  if b.ai==nil{return nil}
  _,e=b.s.db.Exec(`INSERT OR IGNORE INTO ai_jobs(device_id,record_id,kind,template)
  SELECT a.device_id,a.record_id,'asr','' FROM remote_assets a JOIN record_library l USING(device_id,record_id)
- WHERE a.state='verified' AND l.cloud_deleted=0 AND (a.format='mp3' OR EXISTS(SELECT 1 FROM record_primary p WHERE p.device_id=a.device_id AND p.record_id=a.record_id AND p.format=a.format))`)
+ WHERE a.state='verified' AND l.cloud_deleted=0 AND NOT EXISTS(SELECT 1 FROM android_ingest i WHERE i.device_id=a.device_id AND i.record_id=a.record_id AND i.engine='local') AND (a.format='mp3' OR EXISTS(SELECT 1 FROM record_primary p WHERE p.device_id=a.device_id AND p.record_id=a.record_id AND p.format=a.format))`)
  if e!=nil{return e}
  _,e=b.s.db.Exec(`INSERT OR IGNORE INTO ai_jobs(device_id,record_id,kind,template)
  SELECT j.device_id,j.record_id,'proofread','' FROM ai_jobs j JOIN record_library l USING(device_id,record_id)
@@ -151,7 +151,7 @@ func (b *stageB) asset(ctx context.Context,deleting bool)(bool,error){
 func (b *stageB) nextAI()(aiWork,error){
  var w aiWork
  e:=b.s.db.QueryRow(`SELECT j.device_id,j.record_id,j.kind,j.template,j.attempts,j.error FROM ai_jobs j JOIN record_library l USING(device_id,record_id)
- WHERE l.cloud_deleted=0 AND j.state IN ('queued','retry','running') AND j.next_at<=?
+ WHERE l.cloud_deleted=0 AND j.state IN ('queued','retry','running') AND j.next_at<=? AND NOT (j.kind='asr' AND EXISTS(SELECT 1 FROM android_ingest i WHERE i.device_id=j.device_id AND i.record_id=j.record_id AND i.engine='local'))
  ORDER BY CASE j.kind WHEN 'asr' THEN 0 WHEN 'proofread' THEN 1 ELSE 2 END,j.next_at,j.device_id,j.record_id LIMIT 1`,time.Now().Unix()).Scan(&w.device,&w.record,&w.kind,&w.template,&w.attempts,&w.previousError)
  if e!=nil{return w,e}
  if w.kind=="asr"{
@@ -316,6 +316,9 @@ func(a *api) processing(w http.ResponseWriter,r *http.Request){
   case "retry":
    if req.Kind=="summary"{if !templateID(req.Template){libraryFail(w,liberr(400,"invalid_template","Unknown summary template."));return}}else if (req.Kind!="asr"&&req.Kind!="proofread")||req.Template!=""{libraryFail(w,liberr(400,"invalid_kind","Unknown task type."));return}
    if req.Kind=="asr"{
+    var local int
+    if e=s.db.QueryRow("SELECT count(*) FROM android_ingest WHERE device_id=? AND record_id=? AND engine='local'",req.Device,req.Record).Scan(&local);e!=nil{libraryFail(w,e);return}
+    if local!=0{libraryFail(w,liberr(409,"local_asr_pinned","This recording uses device-local ASR."));return}
     if _,e=s.db.Exec(`DELETE FROM tencent_tasks WHERE device_id=? AND record_id=? AND task_id>0 AND EXISTS(SELECT 1 FROM ai_jobs WHERE device_id=? AND record_id=? AND kind='asr' AND state='blocked' AND error='tencent_recognition_failed')`,req.Device,req.Record,req.Device,req.Record);e!=nil{libraryFail(w,e);return}
    }
    var res sql.Result

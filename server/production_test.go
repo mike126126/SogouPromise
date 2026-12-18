@@ -463,3 +463,31 @@ func TestStageAMigrationAndCleanup(t *testing.T) {
 		t.Fatalf("invalid tombstone: %+v %v", v, e)
 	}
 }
+
+func TestBoundDeviceModelIdentity(t *testing.T) {
+ dir:=t.TempDir()
+ if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
+ s,e:=openStore(dir);if e!=nil{t.Fatal(e)};defer s.close()
+ if e=s.setAdmin(testUser,testPass,false);e!=nil{t.Fatal(e)}
+ p:=openProductionTest(t,s);p.login(testPass)
+ d1,d2,d3:=strings.Repeat("1",32),strings.Repeat("2",32),strings.Repeat("3",32)
+ t1,t2,t3:=p.pair(d1),p.pair(d2),p.pair(d3)
+ identity:=deviceIdentityRequest{d2,"E2"}
+ p.request("POST","/v2/device/identity",identity,t1,false,nil,401)
+ p.request("POST","/v2/device/identity",identity,t2,false,nil,200)
+ p.request("POST","/v2/device/identity",identity,t2,false,nil,200)
+ p.request("POST","/v2/device/identity",deviceIdentityRequest{d2,"S1"},t2,false,nil,409)
+ p.request("POST","/v2/device/identity",deviceIdentityRequest{d3,"not-a-model"},t3,false,nil,400)
+ p.request("POST","/v2/device/identity",deviceIdentityRequest{d3,"S1"},t3,false,nil,200)
+ _,raw:=p.request("GET","/v1/admin/devices",nil,"",true,nil,200)
+ models:=map[string]string{}
+ for _,d:=range decodeStageA[[]deviceView](t,raw){models[d.ID]=d.Model}
+ if len(models)!=3||models[d1]!="E1"||models[d2]!="E2"||models[d3]!="S1"{t.Fatal(models)}
+ p.request("POST","/v2/device/status",deviceSelfRequest{d2},t2,false,nil,200)
+ p.request("POST","/v2/device/unbind",deviceSelfRequest{d2},t2,false,nil,200)
+ p.request("POST","/v2/device/identity",identity,t2,false,nil,401)
+ next:=p.pair(d2)
+ p.request("POST","/v2/device/identity",identity,next,false,nil,200)
+ _,raw=p.request("GET","/v1/admin/devices",nil,"",true,nil,200)
+ for _,d:=range decodeStageA[[]deviceView](t,raw){if d.ID==d2&&(d.Model!="E2"||d.Revoked!=0){t.Fatal("rebind lost model or device")}}
+}

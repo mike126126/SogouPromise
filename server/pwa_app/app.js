@@ -70,11 +70,19 @@ const navigation=[['library','library','录音库'],['devices','device','设备�
 const recordingFilters=[['all','全部'],['device','设备录音'],['local','云端导入'],['fav','收藏']];
 const recordingDetailTabs=[['summary','智能总结'],['transcript','逐字稿校对'],['file','文件信息']];
 function navButton(p,ic,label){return '<button class="nav-button '+(state.page===p?'active':'')+'" data-nav="'+p+'" title="'+label+'">'+icon(ic)+'<span class="nav-label">'+label+'</span>'+(p==='library'?'<span class="nav-count">'+records.length+'</span>':p==='favorites'?'<span class="nav-count">'+records.filter(r=>r.fav).length+'</span>':'')+'</button>'}
-// The E1 protocol currently supports one recorder model; use its genuine shared photo.
+// Model is per-device server metadata. Legacy servers lack a model field.
+function recorderModel(d){const m=d?.model;return m===undefined||m===null||m===''?'E1':['E1','E2','S1'].includes(m)?m:''}
+function recorderLabel(d){const m=recorderModel(d);return m?'搜狗 '+m:'搜狗录音笔'}
+function recorderImage(d,cls,w,h){
+ const model=recorderModel(d),photo=model==='E1'?'device-e1.webp':model==='E2'?'device-e2.webp':'';
+ if(photo)return '<img class="'+cls+'" src="'+photo+'" alt="'+esc(recorderLabel(d))+'" width="'+w+'" height="'+h+'">';
+ // Models without an available product image use a neutral device icon.
+ return '<span class="'+cls+' recorder-generic" role="img" aria-label="'+esc(recorderLabel(d))+'">'+icon('device')+'</span>';
+}
 function boundRecorderDevices(){return remoteDevices.filter(d=>!d.revoked).slice(0,3)}
 function sidebarDevices(){
  const devices=boundRecorderDevices();
- return '<div class="device-mini" aria-label="绑定设备">'+(devices.length?devices.map(d=>'<div class="device-preview"><img class="device-preview-photo" src="device-e1.webp" alt="" width="166" height="437"><div class="device-preview-info"><strong>搜狗 E1</strong><span class="device-sub"><span class="status-dot"></span>已绑定</span></div></div>').join(''):'<div class="device-preview-empty"><strong>未绑定设备</strong><span class="device-sub">绑定后可同步录音</span></div>')+'</div>'
+ return '<div class="device-mini" aria-label="绑定设备">'+(devices.length?devices.map(d=>'<div class="device-preview">'+recorderImage(d,'device-preview-photo',166,437)+'<div class="device-preview-info"><strong>'+esc(recorderLabel(d))+'</strong><span class="device-sub"><span class="status-dot"></span>已绑定</span></div></div>').join(''):'<div class="device-preview-empty"><strong>未绑定设备</strong><span class="device-sub">绑定后可同步录音</span></div>')+'</div>'
 }
 function sidebar(){return '<aside class="sidebar">'+brand()+'<div class="section-caption">资料库</div>'+navButton(...navigation[0])+'<div class="section-caption">工作台</div>'+navButton(...navigation[1])+navButton(...navigation[2])+'<div class="sidebar-bottom">'+sidebarDevices()+'<div class="sidebar-foot">个人开源项目<br>版本 '+VERSION+'<br><button data-act="install" '+(PWA.installed?'disabled aria-disabled="true"':'')+'>'+icon('install')+(PWA.installed?'已安装':'安装应用')+'</button></div></div></aside>'}
 function connectionLabel(){return !session?'未登录':remoteFailure?'连接异常':PWA.online?'在线':'离线模式'}
@@ -83,7 +91,7 @@ function topbar(){let name=navigation.find(n=>n[0]===state.page)?.[2]||'录音�
 function mobileHeader(){const r=state.mobileDetail&&isMobile()?selected():null;return '<header class="mobile-header'+(r?' detail-header':'')+'">'+brand()+(r?'<div class="mobile-detail-actions"><button class="icon-button plain" data-act="back" aria-label="返回录音库" title="返回录音库">'+icon('back')+'</button>'+detailActionButtons(r)+'</div>'+detailActionMenu(r):'')+'</header>'}
 function mobileNav(){return '<nav class="mobile-nav" aria-label="主要导航" style="--nav-index:'+navIndex(state.page)+'"><span class="mobile-nav-indicator" aria-hidden="true"></span>'+navigation.map(([p,ic,label])=>'<button class="'+(state.page===p?'active':'')+'"'+(state.page===p?' aria-current="page"':'')+' data-nav="'+p+'"><span class="mobile-icon">'+icon(ic)+'</span><span>'+label.replace('我的','').replace('管理','')+'</span></button>').join('')+'</nav><button class="mobile-import" data-act="import" aria-label="导入录音">'+icon('upload')+'</button>'}
 function intro(title,subtitle,action=''){return '<div class="intro"><div><div class="eyebrow">SOGOU PROMISE</div><h1>'+title+'</h1><p>'+subtitle+'</p></div>'+action+'</div>'}
-function filtered(filter=state.filter,search=state.search){const q=search.trim().toLowerCase();let a=records.filter(r=>(filter!=='fav'||r.fav)&&(filter!=='device'||r.device==='搜狗 E1')&&(filter!=='local'||r.device!=='搜狗 E1')&&(!q||(remoteSearchQuery===q&&remoteSearchIDs.has(r.id))));return a.sort((x,y)=>{if(['long','short'].includes(state.sort)){const dx=x.duration>0,dy=y.duration>0;if(dx!==dy)return dy?1:-1;if(dx&&x.duration!==y.duration)return state.sort==='long'?y.duration-x.duration:x.duration-y.duration}return state.sort==='old'?(x.date+x.time).localeCompare(y.date+y.time):(y.date+y.time).localeCompare(x.date+x.time)})}
+function filtered(filter=state.filter,search=state.search){const q=search.trim().toLowerCase();let a=records.filter(r=>(filter!=='fav'||r.fav)&&(filter!=='device'||r.remote?.source!=='import')&&(filter!=='local'||r.remote?.source==='import')&&(!q||(remoteSearchQuery===q&&remoteSearchIDs.has(r.id))));return a.sort((x,y)=>{if(['long','short'].includes(state.sort)){const dx=x.duration>0,dy=y.duration>0;if(dx!==dy)return dy?1:-1;if(dx&&x.duration!==y.duration)return state.sort==='long'?y.duration-x.duration:x.duration-y.duration}return state.sort==='old'?(x.date+x.time).localeCompare(y.date+y.time):(y.date+y.time).localeCompare(x.date+x.time)})}
 function stageBadge(stage,status,complete=false){
  const active=['queued','running','retry'].includes(status);
  const text=active?stage+'中':complete||status==='done'?'已'+stage:status==='blocked'?stage+'受阻':'未'+stage;
@@ -130,7 +138,7 @@ function segmentMarkup(seg,i,editing,items,r){
 }
 function libraryPage(){let isFav=state.page==='favorites';let a=filtered();let r=selected();if(!r||(!state.activePlayback&&!a.some(x=>x.id===r.id))){stopPlayback();state.selection=a[0]?.id??null;state.detailTab='summary';state.speakerFilter='';state.seconds=0;r=selected();if(!r)state.mobileDetail=false}
 return libraryMarkup(state.filter,state.search,r,state.mobileDetail)}
-function libraryMarkup(filter,search,r,mobileDetail=false,preview=false){return '<div class="main-inner library-layout '+(mobileDetail?'mobile-detail':'')+'">'+intro('录音库','你的声音，始终由你掌握。','<div class="bound-mini">'+boundRecorderDevices().map(d=>'<button data-nav="devices" aria-label="已绑定搜狗 E1，打开设备管理"><img src="device-e1.webp" alt="" width="166" height="437"><small>已绑定</small></button>').join('')+'</div>')+'<div class="workspace-grid">'+listPanel(filter,search,preview)+(preview?'':detail(r))+'</div></div>'}
+function libraryMarkup(filter,search,r,mobileDetail=false,preview=false){return '<div class="main-inner library-layout '+(mobileDetail?'mobile-detail':'')+'">'+intro('录音库','你的声音，始终由你掌握。','<div class="bound-mini">'+boundRecorderDevices().map(d=>'<button data-nav="devices" aria-label="已绑定'+esc(recorderLabel(d))+'，打开设备管理">'+recorderImage(d,'bound-recorder-photo',166,437)+'<small>已绑定</small></button>').join('')+'</div>')+'<div class="workspace-grid">'+listPanel(filter,search,preview)+(preview?'':detail(r))+'</div></div>'}
 function row(label,value,desc=''){return '<div class="info-row"><div><div class="row-label">'+label+'</div>'+(desc?'<div class="row-detail">'+desc+'</div>':'')+'</div><span class="value">'+value+'</span></div>'}
 function toggleRow(label,desc,key){return '<div class="info-row"><div><div class="row-label">'+label+'</div><div class="row-detail">'+desc+'</div></div><button class="toggle '+(state[key]?'on':'')+'" role="switch" aria-checked="'+state[key]+'" aria-label="'+label+'" data-toggle="'+key+'"></button></div>'}
 function devicePage(){return cloudDevicesPage()}

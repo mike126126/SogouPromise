@@ -105,6 +105,9 @@ func (a *api) registerRecord(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "device token invalid or revoked", 401)
 		return
 	}
+	android, modelErr := androidModel(s.db,m.Device)
+	if modelErr != nil { libraryFail(w,modelErr);return }
+	if android { http.Error(w,"Android recording admission required",409);return }
 	tx, e := s.db.Begin()
 	if e != nil {
 		http.Error(w, "record storage unavailable", 503)
@@ -175,6 +178,7 @@ func (a *api) registerRecord(w http.ResponseWriter, r *http.Request) {
 // Different devices may use the same record_id; different digests for a single
 // original asset are refused, not treated as additional recordings.
 func (a *api) admitProductionUpload(w http.ResponseWriter, id uploadIdentity) bool {
+	if !a.admitAndroidAsset(w,id) { return false }
 	var typ int
 	var deleted int64
 	e := a.s.db.QueryRow(`SELECT r.record_type,l.cloud_deleted FROM live_records r JOIN record_library l USING(device_id,record_id)
