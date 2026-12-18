@@ -15,4 +15,4 @@ service_port=${wizard_port}
 checkport=true
 ctl_stop=true
 disable_authorization_path=false
-changelog=新增本地存储旧实例标识的安全重新初始化及中文错误提示；保留已有卸载重装与主副存储保护机制。
+changelog=优化飞牛本地存储：新增本地存储旧实例标识的安全重新初始化及中文错误提示；保留已有卸载重装与主副存储保护机制。
