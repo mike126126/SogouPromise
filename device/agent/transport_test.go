@@ -2,11 +2,15 @@ package main
 
 import (
  "context"
+ "encoding/json"
+ "net/http"
+ "net/http/httptest"
  "io"
  "os"
  "path/filepath"
  "strings"
  "testing"
+ "sync/atomic"
  "time"
 )
 
@@ -79,4 +83,18 @@ func TestManualRetryIsCoalescedAndGenerationScoped(t *testing.T){
  if !c.requestRetry("old",now)||c.requestRetry("old",now.Add(time.Second)){t.Fatal("retry rate limit failed")}
  if c.takeRetry("new")||c.takeRetry("old"){t.Fatal("stale generation request reused")}
  if !c.requestRetry("new",now.Add(5*time.Second))||!c.takeRetry("new")||c.takeRetry("new"){t.Fatal("retry not consumed once")}
+}
+
+func TestRetryBindingUsesExistingIdentity(t *testing.T){
+ device:=strings.Repeat("a",32)
+ var status atomic.Int32;status.Store(401)
+ srv:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if r.URL.Path!="/v2/device/status"||r.Header.Get("Authorization")!="Bearer "+fixtureToken{t.Error("unexpected revalidation request");w.WriteHeader(400);return}
+  var p map[string]string;if json.NewDecoder(r.Body).Decode(&p)!=nil||p["device_id"]!=device{t.Error("identity changed");w.WriteHeader(400);return}
+  code:=int(status.Load());w.WriteHeader(code);if code==200{json.NewEncoder(w).Encode(deviceReply{Device:device,Bound:true})}
+ }));defer srv.Close()
+ c:=&uploadClient{base:srv.URL,token:fixtureToken,client:srv.Client()}
+ if e:=retryBinding(context.Background(),c,device);!libraryHTTP(e,401){t.Fatal("rejected binding accepted",e)}
+ status.Store(200)
+ if e:=retryBinding(context.Background(),c,device);e!=nil{t.Fatal("original binding could not recover",e)}
 }

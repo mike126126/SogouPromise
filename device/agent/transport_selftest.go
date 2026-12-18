@@ -34,6 +34,7 @@ type fixtureServer struct{
  loseNext bool
  wrongReply bool
  deny bool
+ denyChunk bool
  slowNext bool
  started chan struct{}
 }
@@ -52,6 +53,7 @@ func (s *fixtureServer) ServeHTTP(w http.ResponseWriter,r *http.Request){
  defer s.mu.Unlock()
  var id uploadIdentity;var payload uploadChunk
  action:=strings.TrimPrefix(r.URL.Path,"/v1/uploads/")
+ if action=="chunk"&&s.denyChunk{http.Error(w,"simulated gateway denial",403);return}
  switch action{
  case "chunk":
   var e error
@@ -127,9 +129,17 @@ func transportSelftest(out io.Writer)error{
  if e==nil{return errors.New("untrusted HTTPS certificate accepted")}
  if _,e=newUploadClient("http://127.0.0.1",fixtureToken,nil);e==nil{return errors.New("plain HTTP accepted")}
  fmt.Fprintln(out,"PASS: HTTPS certificate verification; HTTP rejected")
- if e=step();e!=nil{return e}
+ // Real recovery test: the upload status is valid, but the gateway rejects
+ // the first chunk. The original record ID and bytes must remain intact.
+ fixture.mu.Lock();fixture.denyChunk=true;fixture.mu.Unlock()
+ q:=transferSchedule{};now:=time.Now()
+ if ran,err:=q.tick(now,step);!ran||err==nil||q.blocked||rec().MP3.ConfirmedOffset!=0{return errors.New("chunk denial not recoverable")}
+ stage,status:=uploadHTTPStage(q.lastError);if stage!="chunk"||status!=403{return errors.New("wrong chunk diagnostics")}
+ fixture.mu.Lock();fixture.denyChunk=false;fixture.mu.Unlock()
+ if ran,_:=q.tick(now.Add(time.Second),step);ran{return errors.New("403 retry ignored backoff")}
+ if ran,err:=q.tick(q.next,step);!ran||err!=nil{return fmt.Errorf("403 automatic retry failed: %v",err)}
  if rec().MP3.ConfirmedOffset!=chunkSize||verified(rec().MP3)||len(plan(s))!=1{return errors.New("first chunk state incorrect")}
- fmt.Fprintln(out,"PASS: first 256 KiB chunk durably acknowledged")
+ fmt.Fprintln(out,"PASS: HTTP 403 chunk recovery without restart; first 1 MiB chunk durably acknowledged")
  fixture.mu.Lock();fixture.loseNext=true;fixture.mu.Unlock()
  e=step();if e==nil||rec().MP3.ConfirmedOffset!=chunkSize{return errors.New("lost acknowledgement incorrectly persisted")}
  d,retry:=retryDelay(0,e);if !retry||d!=2*time.Second{return errors.New("retry policy failed")}
@@ -162,7 +172,7 @@ func transportSelftest(out io.Writer)error{
  if e=step();e==nil||verified(rec().MP3){return errors.New("bad server identity accepted")}
  fixture.mu.Lock();fixture.wrongReply=false;fixture.deny=true;fixture.mu.Unlock()
  if e=step();e==nil{return errors.New("unauthorized response accepted")}
- if _,retry=retryDelay(0,e);retry{return errors.New("unauthorized response scheduled retry")}
+ if d,retry=retryDelay(0,e);!retry||d!=30*time.Second{return errors.New("unauthorized response must retry safely")}
  fixture.mu.Lock();fixture.deny=false;fixture.mu.Unlock()
  if e=step();e!=nil{return e}
  if !verified(rec().MP3)||len(plan(s))!=1||plan(s)[0].Format!="wav"{return errors.New("MP3 commit did not unlock WAV")}
