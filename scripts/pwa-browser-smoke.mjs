@@ -101,6 +101,15 @@ try{
  await click('[data-act="menu"]');await click('[data-act="category"]');
  await input('dialog input','验收分类');await submit();await waitText('分类已保存');
  await click('[data-nav="devices"]');await waitText('85%');
+ // Layout regression with three synthetic devices; retain the real list after test.
+ await evaluate("window.__compactRealDevices=remoteDevices;remoteDevices=Array.from({length:3},(_,i)=>({...window.__compactRealDevices[0],device_id:'compact-test-'+i}));render(true);true");
+ for(const [width,height,mobile] of [[390,844,true],[768,1024,false],[1280,900,false]]){
+  await cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile});
+  await wait(()=>evaluate('innerWidth==='+width),'device layout viewport');
+  assert(await evaluate("(()=>{const a=[...document.querySelectorAll('.device-compact-card')].map(x=>x.getBoundingClientRect());return a.length===3&&a.every(x=>x.left>=0&&x.right<=innerWidth+1)&&a[0].height<245&&"+(width>=600?"Math.abs(a[0].top-a[1].top)<2":"a[1].bottom<=innerHeight-68&&a[2].top<innerHeight-68")+"})()"),'compact device cards at '+width);
+ }
+ await evaluate("remoteDevices=window.__compactRealDevices;delete window.__compactRealDevices;render(true);true");
+ await waitText('85%');
  await evaluate("Object.defineProperty(navigator.mediaDevices,'getUserMedia',{configurable:true,value:async()=>{throw new DOMException('denied','NotAllowedError')}});true");
  await click('[data-act=bind]');await waitText('相机权限未开启');
  assert(await evaluate("!document.querySelector('#bindManual').hidden&&!document.querySelector('#bindChoose').hidden&&!document.querySelector('#bindScan').hidden"));

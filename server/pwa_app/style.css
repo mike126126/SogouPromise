@@ -541,3 +541,34 @@ dialog .summary-template-grid label.template-option:has(input:checked){border-co
 
 /* Generic recorder icon for hardware without a distributed product photograph. */
 .recorder-generic{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;color:currentColor;min-width:24px}.recorder-generic .icon{width:100%;height:100%;max-height:96px;max-width:48px}.bound-mini .recorder-generic{width:20px;height:40px}
+
+/* Compact device management only: leave recording library and settings unchanged. */
+.devices-page .intro{margin-bottom:12px}
+.device-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;color:var(--secondary);font-size:12px;flex-shrink:0}
+.device-toolbar .secondary{min-height:36px;padding:0 10px;font-size:12px;gap:6px}
+.device-toolbar .icon{width:15px;height:15px}
+.device-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;align-items:start;padding:1px}
+.device-compact-card{min-width:0;border:1px solid var(--line);border-radius:13px;padding:12px 14px;background:#fff;margin:0}
+.device-compact-head{display:flex;align-items:center;gap:12px;min-width:0}
+.device-compact-head .device-photo{width:27px;height:56px;object-fit:contain}
+.device-compact-head .device-info h3{font-size:17px;margin:0 0 3px}
+.device-compact-head .pill{margin:0;font-size:12px}
+.device-metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin:10px 0 8px}
+.device-metric{min-width:0;display:flex;align-items:baseline;justify-content:space-between;gap:5px}
+.device-metric dt{color:var(--secondary);font-size:12px;white-space:nowrap}
+.device-metric dd{margin:0;color:var(--text);font-size:13px;font-weight:600;overflow-wrap:anywhere;text-align:right}
+.device-report{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--secondary);padding-top:7px;border-top:1px solid var(--line)}
+.device-report span:last-child{overflow-wrap:anywhere;text-align:right}
+.device-more{font-size:12px;color:var(--secondary)}
+.device-more summary{cursor:pointer;color:var(--accent-dark);min-height:44px;display:flex;align-items:center;justify-content:space-between;list-style:none;font-weight:550}
+.device-more summary::-webkit-details-marker{display:none}
+.device-more summary:after{content:"＋";font-size:15px}
+.device-more[open] summary:after{content:"−"}
+.device-more-body{overflow-wrap:anywhere;padding-bottom:4px}
+.device-full-id code{font-size:12px;user-select:text;-webkit-user-select:text}
+.device-more-body p{margin:6px 0 10px;line-height:1.5}
+.device-more-body .secondary{min-height:44px;padding:0 12px}
+.device-empty-card{grid-column:1/-1}
+@media(min-width:801px){.devices-page .device-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr))}}
+@media(max-width:800px){.devices-page{padding-top:12px}.devices-page .intro{margin-bottom:6px}.devices-page .intro h1{font-size:27px;letter-spacing:-.035em}.devices-page .intro p{font-size:12px;margin-top:4px}.device-toolbar{margin-bottom:8px}.device-toolbar .secondary{min-height:44px}.device-grid{grid-template-columns:minmax(0,1fr);gap:10px}.device-compact-card{padding:9px 12px 2px}.device-compact-head .device-photo{width:24px;height:48px}.device-metrics{margin:6px 0;gap:6px 10px}.device-report{padding-top:5px}}
+@media(min-width:600px) and (max-width:800px){.devices-page{max-width:100%}.device-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

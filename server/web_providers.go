@@ -198,7 +198,7 @@ func siliconModels(ctx context.Context,key,subtype string)([]string,error){
  res,e:=providerClient().Do(req);if e!=nil{return nil,errors.New("无法连接硅基流动，请检查服务器网络后重试")};defer res.Body.Close()
  switch res.StatusCode{
  case 200:
- case 401,403:return nil,errors.New("硅基流动拒绝访问模型列表，请检查 API Key 及权限")
+ case 401,403:return nil,errors.New("硅基流动拒绝访问模型列表，请检查密钥是否过期、已冻结或权限不足；旧版密钥请在官方控制台轮转为新版")
  case 402:return nil,errors.New("硅基流动账户额度不足，请检查账户余额")
  case 429:return nil,errors.New("硅基流动请求频率受限，请稍后重试")
  default:return nil,errors.New("硅基流动模型列表请求失败，请稍后重试")

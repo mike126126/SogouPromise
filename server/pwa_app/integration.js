@@ -148,12 +148,18 @@ async function refreshDetail(r){
 }
 async function syncCloud(){await refreshAll();await refreshDetail(selected())}
 function cloudDevicesPage(){
+ const metric=(label,value,description='')=>'<div class="device-metric"><dt>'+esc(label)+'</dt><dd'+(description?' title="'+esc(description)+'"':'')+'>'+esc(value)+'</dd></div>';
  const cards=remoteDevices.map(d=>{
   const s=remoteStatuses.find(x=>x.device_id===d.device_id),used=s?.storage_used_percent;
   const report=s?.reported_at,cap=s?.capabilities||[],count=records.filter(r=>r.remote?.device_id===d.device_id).length;
-  return '<section class="panel section-card" aria-label="'+esc(recorderLabel(d))+'"><div class="big-device">'+recorderImage(d,'device-photo',59,120)+'<div class="device-info"><h3>'+esc(recorderLabel(d))+'</h3><div class="muted">设备编号：'+esc(d.device_id)+'</div><span class="pill">'+(d.revoked?'已解绑':'已绑定')+'</span></div></div>'+row('最后状态上报',esc(timestamp(report)))+row('录音记录',count+' 条')+row('已确认上传音频',esc(d.verified_assets)+' 份（不代表远端验证）')+row('录音笔存储',Number.isInteger(used)&&used>=0?used+'%'+(used>=90?' · 严重不足':used>=80?' · 空间不足':''):'未知')+row('文件操作',cap.length?esc(cap.join('、')):'当前设备暂不支持远程文件操作')+(d.revoked?'':'<div class="device-action"><button class="secondary danger" data-act="unbind" data-device="'+esc(d.device_id)+'">解除绑定</button></div>')+'</section>'
+  const storage=Number.isInteger(used)&&used>=0?used+'%'+(used>=90?' · 严重不足':used>=80?' · 空间不足':''):'未知';
+  return '<section class="panel device-compact-card" aria-label="'+esc(recorderLabel(d))+'">'+
+   '<div class="device-compact-head">'+recorderImage(d,'device-photo',59,120)+'<div class="device-info"><h3>'+esc(recorderLabel(d))+'</h3><span class="pill">'+(d.revoked?'已解绑':'已绑定')+'</span></div></div>'+
+   '<dl class="device-metrics">'+metric('录音记录',count+' 条')+metric('已确认上传',String(d.verified_assets??0)+' 份','已确认上传不代表远端存储验证')+metric('录音笔存储',storage)+metric('文件操作',cap.length?'支持':'暂不支持')+'</dl>'+
+   '<div class="device-report"><span>最后上报</span><span>'+esc(timestamp(report))+'</span></div>'+
+   '<details class="device-more"><summary>设备详情</summary><div class="device-more-body"><div class="device-full-id">设备编号：<code>'+esc(d.device_id)+'</code></div><p>已确认上传音频不代表远端验证。'+(cap.length?'文件操作：'+esc(cap.join('、')):'当前设备暂不支持远程文件操作。')+'</p>'+(d.revoked?'':'<button class="secondary danger" data-act="unbind" data-device="'+esc(d.device_id)+'">解除绑定</button>')+'</div></details></section>'
  }).join('');
- return '<div class="main-inner">'+intro('设备管理','管理连接到自托管服务的录音设备。','<button class="primary" data-act="bind">'+icon('plus')+'绑定设备</button>')+'<div class="page-scroll device-scroll"><div class="settings-layout"><div>'+(cards||'<section class="panel section-card"><div class="empty-state"><strong>还没有绑定设备</strong><span>使用录音笔绑定页面的二维码。</span><button class="primary" data-act="bind">绑定设备</button></div></section>')+'</div><div><section class="panel section-card"><h2>关于连接</h2><p>绑定状态不代表设备实时在线。最近上报时间以服务器数据为准。</p><button class="secondary" data-act="sync">'+icon('refresh')+'刷新状态</button></section></div></div></div></div>';
+ return '<div class="main-inner devices-page">'+intro('设备管理','管理连接到自托管服务的录音设备。','<button class="primary" data-act="bind">'+icon('plus')+'绑定设备</button>')+'<div class="device-toolbar"><span>已绑定不代表实时在线</span><button class="secondary" data-act="sync">'+icon('refresh')+'刷新状态</button></div><div class="page-scroll device-scroll"><div class="device-grid">'+(cards||'<section class="panel device-compact-card device-empty-card"><div class="empty-state"><strong>还没有绑定设备</strong><span>使用录音笔绑定页面的二维码。</span><button class="primary" data-act="bind">绑定设备</button></div></section>')+'</div></div></div>';
 }
 function requireCloud(){if(!session)throw Error('请先登录自托管服务器');if(!navigator.onLine)throw Error('离线时无法操作服务器')}
 function bindCloud(){
