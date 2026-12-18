@@ -2,7 +2,7 @@ name: Android ingest server compatibility
 on:
   push:
     branches: ['develop/android-asr-poc']
-    paths: ['server/**', 'frontend/app/**', 'device/android/agent-poc/**', '.github/workflows/android-ingest-server.yml']
+    paths: ['server/**', 'frontend/app/**', 'device/android/agent-poc/**', 'device/agent/server_migration_common*.go', '.github/workflows/android-ingest-server.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -85,7 +85,7 @@ jobs:
           W=$(mktemp -d)
           trap 'rm -rf "$W"' EXIT
           cp device/android/agent-poc/*.go device/android/agent-poc/go.mod device/android/agent-poc/go.sum "$W/"
-          for f in pair.go compact.go server_config.go public_roots.go public_roots.pem; do cp "device/agent/$f" "$W/"; done
+          for f in pair.go compact.go server_config.go public_roots.go public_roots.pem server_migration_common.go server_migration_common_test.go; do cp "device/agent/$f" "$W/"; done
           cd "$W"
           go test -race -count=1 -v ./...
           go vet ./...

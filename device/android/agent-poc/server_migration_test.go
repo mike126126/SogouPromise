@@ -17,7 +17,8 @@ func TestAndroidMigrationPreservesQueuesAndPolicy(t *testing.T){
  old:=cloudDisk{Schema:1,Device:strings.Repeat("b",32),Token:strings.Repeat("c",64),Origin:"https://old.example.com"}
  if e:=atomicJSON(filepath.Join(root,"cloud-binding.json"),old);e!=nil{t.Fatal(e)}
  offer:=spoolOffer{"100",strings.Repeat("a",64),"local",200,strings.Repeat("d",64),0,digest(nil)}
- if e:=persist(root,state{Config:config{1,1,"local"},Recordings:[]recordingTask{{offer.ID,offer.Fingerprint,"local","local_done"}}});e!=nil{t.Fatal(e)}
+ pendingOffer:=spoolOffer{"101",strings.Repeat("f",64),"local",300,strings.Repeat("d",64),0,digest(nil)}
+ if e:=persist(root,state{Config:config{1,1,"local"},Recordings:[]recordingTask{{offer.ID,offer.Fingerprint,"local","local_done"},{pendingOffer.ID,pendingOffer.Fingerprint,"local","local_done"}}});e!=nil{t.Fatal(e)}
  q,e:=openAutoQueue(root);if e!=nil{t.Fatal(e)}
  if e=q.setEnabled(0,true);e!=nil{t.Fatal(e)}
  m,e:=spoolIdentity(root,offer);if e!=nil{t.Fatal(e)}
@@ -26,6 +27,12 @@ func TestAndroidMigrationPreservesQueuesAndPolicy(t *testing.T){
  progress:=syncProgress{Schema:1,Record:m.Record,Phase:"done",Receipt:strings.Repeat("e",64)}
  if e=q.saveProgress(progress);e!=nil{t.Fatal(e)}
  receiptBefore,e:=os.ReadFile(q.progressPath(m.Record));if e!=nil{t.Fatal(e)}
+ pending,e:=spoolIdentity(root,pendingOffer);if e!=nil{t.Fatal(e)}
+ if e=os.Mkdir(q.recordDir(pending.Record),0700);e!=nil{t.Fatal(e)}
+ if e=atomicJSON(filepath.Join(q.recordDir(pending.Record),"manifest.json"),pending);e!=nil{t.Fatal(e)}
+ pendingProgress:=syncProgress{Schema:1,Record:pending.Record,Phase:"retry",Attempts:3,NextAttempt:123,Error:"interrupted"}
+ if e=q.saveProgress(pendingProgress);e!=nil{t.Fatal(e)}
+ pendingBefore,e:=os.ReadFile(q.progressPath(pending.Record));if e!=nil{t.Fatal(e)}
  legacy:=filepath.Join(root,"sync-spool-v19","ready")
  if e=os.MkdirAll(legacy,0700);e!=nil{t.Fatal(e)}
  if e=atomicJSON(filepath.Join(legacy,"manifest.json"),m);e!=nil{t.Fatal(e)}
@@ -37,7 +44,7 @@ func TestAndroidMigrationPreservesQueuesAndPolicy(t *testing.T){
   switch r.URL.Path{
   case "/v2/device/status":json.NewEncoder(w).Encode(map[string]any{"device_id":old.Device,"bound":true})
   case "/v3/device/library/record":
-   if missing.Load(){w.WriteHeader(404);return}
+   if missing.Load()||r.URL.Query().Get("record_id")==pending.Record{w.WriteHeader(404);return}
    json.NewEncoder(w).Encode(migrationRecord{Device:old.Device,Record:m.Record,ASR:"done",Assets:[]migrationAsset{{Format:"wav",Size:offer.Size,SHA:offer.SHA,Offset:offer.Size,Verified:true}}})
   case "/v1/uploads/status":json.NewEncoder(w).Encode(map[string]any{"protocol":1,"device_id":old.Device,"record_id":m.Record,"format":"wav","size":offer.Size,"sha256":offer.SHA,"offset":offer.Size,"verified":true,"receipt":progress.Receipt})
   default:t.Error("unexpected network endpoint");w.WriteHeader(404)
@@ -57,5 +64,7 @@ func TestAndroidMigrationPreservesQueuesAndPolicy(t *testing.T){
  if ready,e:=q.ready(m.Record);e!=nil||ready.Record!=m.Record||ready.Binding!=migrationFingerprint(next){t.Fatal("queue not migrated",e)}
  if got,e:=os.ReadFile(q.progressPath(m.Record));e!=nil||string(got)!=string(receiptBefore){t.Fatal("receipt changed")}
  if got,e:=os.ReadFile(filepath.Join(root,"sync-v192.json"));e!=nil||string(got)!=string(legacyBefore){t.Fatal("legacy receipt changed")}
+ if got,e:=os.ReadFile(q.progressPath(pending.Record));e!=nil||string(got)!=string(pendingBefore){t.Fatal("pending progress changed")}
+ if ready,e:=q.ready(pending.Record);e!=nil||ready.Record!=pending.Record||ready.Binding!=migrationFingerprint(next){t.Fatal("pending queue lost",e)}
  runner:=syncRunner{dir:root};if _,e=runner.ready();e!=nil{t.Fatal("legacy queue not migrated",e)}
 }

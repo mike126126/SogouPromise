@@ -145,8 +145,8 @@ func(m *cloudManager)must(ctx context.Context,origin,path,token string,input,out
 func(m *cloudManager)command(r request,uid uint32)(pairView,error){
  m.mu.Lock();defer m.mu.Unlock()
  if uid!=0&&uid!=1000{return pairView{},errors.New("unauthorized")}
- if m.storageFailed{return pairView{},errors.New("binding persistence unavailable; restart to recover")}
  if r.Op=="pair_status"{return m.view(uid==1000),nil}
+ if m.storageFailed{return pairView{},errors.New("binding persistence unavailable; restart to recover")}
  if uid!=1000{return pairView{},errors.New("OEM UI only")}
  if r.Op=="pair_cancel"{
   if m.disk.Pending!=nil||m.disk.Token!=""{return m.view(false),nil}

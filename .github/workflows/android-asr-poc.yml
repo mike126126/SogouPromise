@@ -2,7 +2,7 @@ name: Android ASR proof-of-concept
 on:
   push:
     branches: ['develop/android-asr-poc']
-    paths: ['device/android/asr-poc/**', 'device/android/agent-poc/**', '.github/workflows/android-asr-poc.yml']
+    paths: ['device/android/asr-poc/**', 'device/android/agent-poc/**', 'device/agent/server_migration_common*.go', '.github/workflows/android-asr-poc.yml']
   workflow_dispatch:
 permissions:
   contents: read

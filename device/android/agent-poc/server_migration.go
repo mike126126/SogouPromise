@@ -25,6 +25,8 @@ func(m *cloudManager) startMigrationLocked(raw string)error{
  if m.active||m.syncCancel!=nil||m.disk.Token==""||m.disk.Pending!=nil{return errors.New("请等待当前同步结束并完成绑定")}
  origin,e:=canonicalServerOrigin(raw);if e!=nil{return e}
  if origin==m.disk.Origin{return errors.New("新旧服务器地址相同")}
+ if !androidMigrationGate.TryLock(){return errors.New("同步任务正在运行，请稍后重试")}
+ if androidMigrationBlocked{androidMigrationGate.Unlock();return errors.New("迁移事务待恢复，请重启")}
  ctx,epoch:=m.begin(8*time.Minute);s:=m.disk
  m.phase="migrating";m.message="正在核对原绑定及同步状态"
  go m.migrateServer(ctx,epoch,s,origin)
@@ -83,10 +85,8 @@ func androidMigrationChanges(ctx context.Context,root string,old,next cloudDisk,
 }
 func(m *cloudManager) migrateServer(ctx context.Context,epoch uint64,old cloudDisk,origin string){
  msg:="迁移失败，原配置保持不变"
- defer func(){m.finish(epoch,msg)}()
- if !androidMigrationGate.TryLock(){msg="同步任务正在运行，请稍后重新迁移";return}
  defer androidMigrationGate.Unlock()
- if androidMigrationBlocked{return}
+ defer func(){if !strings.Contains(msg,"迁移"){msg="迁移失败："+msg};m.finish(epoch,msg)}()
  next:=old;next.Origin=origin
  check:=migrationClient{m.client,origin,old.Device,old.Token}
  changes,e:=androidMigrationChanges(ctx,m.dir,old,next,check);if e!=nil{msg=e.Error();return}
