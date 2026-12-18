@@ -34,6 +34,8 @@ type managedStatus struct {
 }
 type managedService struct {
  mu sync.Mutex
+ migrationGate sync.Mutex
+ migrationBlocked bool
  root string
  disk managedDisk
  ctx context.Context
@@ -281,6 +283,7 @@ func(m *managedService)ServeHTTP(w http.ResponseWriter,r *http.Request){
   if dec.Decode(&h)!=nil||dec.Decode(&extra)!=io.EOF||m.live.update(h,time.Now())!=nil{http.Error(w,"invalid recorder heartbeat",400);return}
   localJSON(w,200,map[string]bool{"ok":true});return
  }
+ if m.phase=="migrating"||m.migrationBlocked{localJSON(w,409,map[string]string{"error":"服务器迁移中或等待恢复，请稍后"});return}
  if r.URL.Path=="/control/clock"{
   var v struct{Enabled *bool `json:"enabled"`}
   dec:=json.NewDecoder(http.MaxBytesReader(w,r.Body,512));dec.DisallowUnknownFields()
@@ -309,6 +312,9 @@ func(m *managedService)ServeHTTP(w http.ResponseWriter,r *http.Request){
  case "/control/pair/start":err=m.startPairLocked()
  case "/control/pair/cancel":
   if m.disk.Pending!=nil||m.disk.Token!=""{err=errors.New("绑定已提交，不能取消")}else{m.stopLocked();m.idleLocked("配对已取消")}
+ case "/control/migrate":
+  if !v.Confirm{err=errors.New("请确认服务器迁移");break}
+  err=m.startMigrationLocked(v.Origin)
  case "/control/config":
   if !v.Confirm{err=errors.New("请确认服务器地址变更");break}
   if m.phase=="binding"||m.phase=="unbinding"{err=errors.New("正在完成绑定操作，请稍后");break}
@@ -340,6 +346,7 @@ func runManagedService(dir string,out io.Writer,live bool,db,sqlite,root,proc st
  if st,e:=os.Lstat(path);e==nil&&!st.Mode().IsRegular(){return errors.New("unsafe manager lock")}
  lock,e:=os.OpenFile(path,os.O_CREATE|os.O_RDWR,0600);if e!=nil{return e};defer lock.Close()
  if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{return errors.New("another manager is running")}
+ if e=migrationRecover(dir);e!=nil{return errors.New("server migration recovery failed")}
  ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
  m,e:=newManagedService(ctx,dir);if e!=nil{return e}
  ln,e:=net.Listen("tcp4","127.0.0.1:18862");if e!=nil{return e};defer ln.Close()

@@ -229,7 +229,7 @@ func liveRegister(ctx context.Context,c *uploadClient,device string,r *record)er
 }
 func(m *managedService) bindingSnapshot()(managedDisk,bool){
  m.mu.Lock();defer m.mu.Unlock()
- return m.disk,m.disk.Token!=""&&m.disk.Pending==nil&&m.phase!="unbinding"
+ return m.disk,m.disk.Token!=""&&m.disk.Pending==nil&&m.phase!="unbinding"&&m.phase!="migrating"&&!m.migrationBlocked
 }
 func(m *managedService) liveWorker(db,sqlite,rootArg,proc string,out io.Writer){
  var d *liveDisk
@@ -261,6 +261,9 @@ func(m *managedService) liveWorker(db,sqlite,rootArg,proc string,out io.Writer){
   if m.ctx.Err()!=nil{return}
   delay:=3*time.Second
   func(){
+   m.migrationGate.Lock();defer m.migrationGate.Unlock()
+   m.mu.Lock();paused:=m.phase=="migrating"||m.migrationBlocked;m.mu.Unlock()
+   if paused{return}
    b,bound:=m.bindingSnapshot()
    if !bound{
     if client!=nil{client.close();client=nil}

@@ -94,6 +94,7 @@ Item {
     property string agentMessage:""
     property string confirmation:""
     property bool editorOpen:false
+    property string serverAction:"config"
     property bool numberKeys:false
     property string draft:""
     property string errMessage:""
@@ -155,7 +156,7 @@ Item {
                 var v=JSON.parse(x.responseText)
                 if(x.status===200){
                     root.applyStatus(v)
-                    if(action==="config"){root.editorOpen=false;root.confirmation=""}
+                    if(action==="config"||action==="migrate"){root.editorOpen=false;root.confirmation=""}
                     if(action==="sync/history"){root.refreshSync();root.navigate(1,"")}
                 }else root.errMessage=v.error||"操作失败，请稍后重试"
             }catch(e){root.errMessage="后台未响应，请稍后重试"}
@@ -168,6 +169,7 @@ Item {
     function stateText(){
         if(!root.serviceReady)return "后台服务未就绪"
         if(root.pairState==="unbinding")return "正在解除绑定"
+        if(root.pairState==="migrating")return "正在迁移"
         if(root.pendingBinding)return "正在恢复绑定"
         if(root.bound)return root.online?"已绑定 · 在线":"已绑定 · 离线"
         if(root.pairState==="starting")return "正在连接服务器"
@@ -213,12 +215,16 @@ Item {
         anchors.fill:parent;visible:root.mode===13
         Column {
             visible:!root.editorOpen;x:14;y:9;width:292;spacing:6
-            Text{width:parent.width;font.pixelSize:15;color:"#A5ADB7";text:"当前服务器"}
-            Text{width:parent.width;font.pixelSize:19;color:"#F5F3EE";wrapMode:Text.WrapAnywhere;text:root.origin||"未设置";maximumLineCount:2;elide:Text.ElideRight}
-            Text{width:parent.width;font.pixelSize:16;color:root.bound?"#B7DCB1":"#A5ADB7";text:root.stateText()}
-            Loader{width:parent.width;height:43;sourceComponent:plainAction;onLoaded:{item.title="更换服务器  ›";item.tapped.connect(function(){if(!root.serviceReady)return;root.draft=root.origin.replace(/^https:\/\//,"");hostInput.text=root.draft;root.confirmation="";root.errMessage="";root.editorOpen=true})}}
+            Row{width:parent.width;height:22
+                Text{width:100;font.pixelSize:15;color:"#A5ADB7";text:"当前服务器"}
+                Text{width:parent.width-100;horizontalAlignment:Text.AlignRight;font.pixelSize:15;color:root.bound?"#B7DCB1":"#A5ADB7";text:root.stateText()}
+            }
+            Text{width:parent.width;font.pixelSize:17;color:"#F5F3EE";wrapMode:Text.WrapAnywhere;text:root.origin||"未设置";maximumLineCount:2;elide:Text.ElideRight}
+            Loader{width:parent.width;height:active?39:0;active:root.bound&&!root.pendingBinding;sourceComponent:plainAction;onLoaded:{item.title="迁移服务器  ›";item.tapped.connect(function(){if(!root.serviceReady||root.pairState==="migrating")return;root.serverAction="migrate";root.draft=root.origin.replace(/^https:\/\//,"");hostInput.text=root.draft;root.confirmation="";root.errMessage="";root.editorOpen=true})}}
+            Text{visible:root.bound&&!root.pendingBinding;width:parent.width;font.pixelSize:13;color:"#A5ADB7";text:"更改地址，保留绑定及同步记录"}
+            Loader{width:parent.width;height:43;sourceComponent:plainAction;onLoaded:{item.title="更换服务器  ›";item.tapped.connect(function(){if(!root.serviceReady||root.pairState==="migrating")return;root.serverAction="config";root.draft=root.origin.replace(/^https:\/\//,"");hostInput.text=root.draft;root.confirmation="";root.errMessage="";root.editorOpen=true})}}
             Loader{width:parent.width;height:active?36:0;active:root.bound||root.pendingBinding;sourceComponent:plainAction;onLoaded:{item.title="清除本机绑定";item.ink="#A5ADB7";item.tapped.connect(function(){root.confirmation="forget"})}}
-            Text{visible:root.bound||root.pendingBinding;width:parent.width;wrapMode:Text.Wrap;font.pixelSize:13;color:"#A5ADB7";text:"只清除录音笔上的凭据，旧服务器记录保留。"}
+            Text{width:parent.width;font.pixelSize:13;color:"#A5ADB7";text:"连接全新的服务器，重新绑定";visible:!root.bound}
             Text{width:parent.width;wrapMode:Text.Wrap;font.pixelSize:14;color:"#D8C4A5";text:root.errMessage||root.agentMessage}
         }
         Item {
@@ -243,7 +249,7 @@ Item {
             }
             Row{x:10;y:225;width:300;height:44
                 Loader{width:150;height:44;sourceComponent:plainAction;onLoaded:{item.title="取消";item.tapped.connect(function(){root.editorOpen=false;root.confirmation="";root.errMessage=""})}}
-                Loader{width:150;height:44;sourceComponent:plainAction;onLoaded:{item.title="保存地址";item.tapped.connect(function(){root.confirmation="config"})}}
+                Loader{width:150;height:44;sourceComponent:plainAction;onLoaded:{item.title=root.serverAction==="migrate"?"验证并迁移":"保存地址";item.tapped.connect(function(){root.confirmation=root.serverAction})}}
             }
         }
 
@@ -252,11 +258,11 @@ Item {
             anchors.fill:parent;z:100;color:"#000000";visible:root.confirmation!==""
             MouseArea { anchors.fill:parent }
             Text{x:18;y:25;width:parent.width-36;wrapMode:Text.Wrap;font.pixelSize:20;color:"#F5F3EE"
-                text:root.confirmation==="delete_cloud"?"确认仅删除云端录音？":root.confirmation==="delete_both"?"先删除云端，成功后确认本机删除。":root.confirmation==="sync/history"?"上传所有已有录音？确认后将陆续同步到当前服务器，本机文件保留。":root.confirmation==="config"?"确认保存新地址？更换地址会解除本机绑定，旧服务器文件不会删除。":root.confirmation==="forget"?"清除本机绑定？旧服务器仍可能显示已绑定，请在旧 PWA 单独解绑。":"确认解除绑定？服务器和本地录音均保留。"}
+                text:root.confirmation==="delete_cloud"?"确认仅删除云端录音？":root.confirmation==="delete_both"?"先删除云端，成功后确认本机删除。":root.confirmation==="sync/history"?"上传所有已有录音？确认后将陆续同步到当前服务器，本机文件保留。":root.confirmation==="migrate"?"迁移原服务器？保留绑定、历史记录和同步进度，验证失败则保持原配置。":root.confirmation==="config"?"确认保存新地址？更换地址会解除本机绑定，旧服务器文件不会删除。":root.confirmation==="forget"?"清除本机绑定？旧服务器仍可能显示已绑定，请在旧 PWA 单独解绑。":"确认解除绑定？服务器和本地录音均保留。"}
             Text{x:18;y:134;width:parent.width-36;wrapMode:Text.Wrap;font.pixelSize:15;color:"#D8C4A5";text:root.errMessage}
             Row{x:10;y:206;width:parent.width-20;height:54
                 Loader{width:parent.width/2;height:54;sourceComponent:plainAction;onLoaded:{item.title="取消";item.tapped.connect(function(){root.confirmation=""})}}
-                Loader{width:parent.width/2;height:54;sourceComponent:plainAction;onLoaded:{item.title="确认";item.tapped.connect(function(){var a=root.confirmation;root.confirmation="";if(a==="config")root.control("config",{origin:"https://"+hostInput.text,confirm:true});else if(a==="delete_cloud"||a==="delete_both")root.fileAction(a);else root.control(a,{confirm:true})})}}
+                Loader{width:parent.width/2;height:54;sourceComponent:plainAction;onLoaded:{item.title="确认";item.tapped.connect(function(){var a=root.confirmation;root.confirmation="";if(a==="config"||a==="migrate")root.control(a,{origin:"https://"+hostInput.text,confirm:true});else if(a==="delete_cloud"||a==="delete_both")root.fileAction(a);else root.control(a,{confirm:true})})}}
             }
         }
     Item {
