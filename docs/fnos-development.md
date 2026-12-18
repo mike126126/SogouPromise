@@ -41,3 +41,8 @@
 - 本地构建：安装官方 fnpack 1.3.4、Go（版本见 server/go.mod）、Python Pillow，执行 bash deploy/fnos/build.sh amd64 /absolute/output。arm64 同理。默认无签名，仅限测试。正式签名使用已在本机导入的证书，追加 --signed；私钥不能入库。
 - GitHub Actions 构建采用官方 CDN 下载固定版本 fnpack；当前未获取独立官方 SHA256，构建日志记录下载文件 SHA256。正式发布前需补充可信固定哈希校验。
 - 无签名 FPK 不提交应用商店；验收前不合并 main。
+
+
+## 开发者证书签名构建
+
+开发者中心已注册包名 `sogoupromise`，保持 Manifest 和桌面入口不变。GitHub 仓库配置 `FNOS_SIGN_KEY` 与 `FNOS_SIGN_CERT` 两个 Secrets（PEM 原文）。仅在本仓库 develop/fnos 分支更新 Manifest、签名工作流，或显式运行该工作流时生成签名候选包。普通开发构建仍为无签名。签名步骤单独注入 Secrets，校验证书与私钥匹配及有效期，使用 fnpack 显式指定临时文件，检查包内签名元数据及嵌入证书，清除临时私钥，只上传 FPK 与 SHA256 文件。fnpack SHA256 固定为两次既有成功构建实际观测的相同值，非独立官方公布校验值。证书在线状态、账号归属与最终签名校验由飞牛开发者中心验证。不会自动提交审核或发布应用。

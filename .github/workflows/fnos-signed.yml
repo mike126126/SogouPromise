@@ -1,0 +1,101 @@
+name: fnOS signed release candidate
+on:
+  push:
+    branches: [develop/fnos]
+    paths: ['deploy/fnos/package/manifest', '.github/workflows/fnos-signed.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: fnos-signed-release
+  cancel-in-progress: false
+jobs:
+  signed:
+    if: github.ref == 'refs/heads/develop/fnos' && github.repository == 'mike126126/SogouPromise'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg python3-pil
+      - name: Run regression and lifecycle checks
+        run: |
+          (cd server && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test -count=1 ./...)
+          diff -qr frontend/app server/pwa_app
+          node scripts/pwa-install-context-test.cjs
+          bash deploy/fnos/lifecycle-test.sh
+      - name: Fetch pinned official fnpack
+        run: |
+          mkdir -p "$RUNNER_TEMP/fnpack-signed-bin"
+          tool="$RUNNER_TEMP/fnpack-signed-bin/fnpack"
+          curl --fail --location --proto '=https' --retry 3 --output "$tool" https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64
+          printf '%s  %s\n' f1c8579c161b4dea79cbe193343a32a52b238a77312c73ade7672880408a0269 "$tool" | sha256sum -c -
+          chmod 755 "$tool"
+          echo "$RUNNER_TEMP/fnpack-signed-bin" >> "$GITHUB_PATH"
+      - name: Prepare both architecture trees without signing credentials
+        run: |
+          bash deploy/fnos/build.sh amd64 "$RUNNER_TEMP/fnos-stage" --prepare
+          bash deploy/fnos/build.sh arm64 "$RUNNER_TEMP/fnos-stage" --prepare
+      - name: Validate developer credentials and sign FPK files
+        env:
+          FNOS_SIGN_KEY: ${{ secrets.FNOS_SIGN_KEY }}
+          FNOS_SIGN_CERT: ${{ secrets.FNOS_SIGN_CERT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${FNOS_SIGN_KEY:?FNOS_SIGN_KEY missing}"
+          : "${FNOS_SIGN_CERT:?FNOS_SIGN_CERT missing}"
+          signing="$(mktemp -d "$RUNNER_TEMP/fnos-credentials.XXXXXX")"
+          trap 'rm -rf -- "$signing"' EXIT
+          printf '%s\n' "$FNOS_SIGN_KEY" > "$signing/developer.key"
+          printf '%s\n' "$FNOS_SIGN_CERT" > "$signing/developer.crt"
+          unset FNOS_SIGN_KEY FNOS_SIGN_CERT
+          openssl pkey -in "$signing/developer.key" -passin pass: -check -noout >/dev/null
+          openssl x509 -in "$signing/developer.crt" -checkend 0 -noout
+          openssl pkey -in "$signing/developer.key" -passin pass: -pubout > "$signing/key.pub"
+          openssl x509 -in "$signing/developer.crt" -pubkey -noout > "$signing/cert.pub"
+          cmp -s "$signing/key.pub" "$signing/cert.pub" || { echo "Developer key and certificate do not match"; exit 1; }
+          echo "Developer key and certificate match"
+          mkdir -p "$RUNNER_TEMP/fnos-signed-dist"
+          for arch in amd64 arm64; do
+            stage="$RUNNER_TEMP/fnos-stage/$arch"
+            grep -Fxq 'appname=sogoupromise' "$stage/manifest"
+            version="$(sed -n 's/^version=//p' "$stage/manifest")"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            (cd "$stage" && fnpack build --key "$signing/developer.key" --cert "$signing/developer.crt")
+            mapfile -t packages < <(find "$stage" -maxdepth 1 -type f -name '*.fpk')
+            [ "${#packages[@]}" -eq 1 ]
+            dest="$RUNNER_TEMP/fnos-signed-dist/SogouPromise-fnos-$version-$arch.fpk"
+            mv -- "${packages[0]}" "$dest"
+            tar -tzf "$dest" > "$signing/entries"
+            for entry in manifest app.tgz META-INF/signature.json META-INF/checksums.json META-INF/developer.crt; do
+              member="$(grep -Fx "$entry" "$signing/entries" || grep -Fx "./$entry" "$signing/entries")"
+              [ -n "$member" ]
+            done
+            certmember="$(grep -E '^(\./)?META-INF/developer\.crt$' "$signing/entries")"
+            tar -xOzf "$dest" "$certmember" > "$signing/embedded.crt"
+            openssl x509 -in "$signing/embedded.crt" -outform DER > "$signing/embedded.der"
+            openssl x509 -in "$signing/developer.crt" -outform DER > "$signing/source.der"
+            cmp "$signing/source.der" "$signing/embedded.der"
+            if grep -Ei '(^|/)(developer\.key|[^/]+\.csr)$' "$signing/entries"; then
+              echo "Unexpected signing material in FPK"; exit 1
+            fi
+            echo "Signed and checked $arch FPK"
+            (cd "$RUNNER_TEMP/fnos-signed-dist" && sha256sum "$(basename "$dest")" > "$(basename "$dest").sha256")
+          done
+          (cd "$RUNNER_TEMP/fnos-signed-dist" && sha256sum -c *.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SogouPromise-fnos-signed
+          path: ${{ runner.temp }}/fnos-signed-dist/
+          if-no-files-found: error
+          retention-days: 30

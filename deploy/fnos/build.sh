@@ -3,11 +3,11 @@ set -euo pipefail
 umask 022
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-arch="${1:?usage: build.sh amd64|arm64 output-directory [--signed]}"
+arch="${1:?usage: build.sh amd64|arm64 output-directory [--signed|--prepare]}"
 out="$(realpath -m "${2:?output directory required}")"
 mode="${3:---unsigned}"
 case "$arch" in amd64) platform=x86;; arm64) platform=arm;; *) exit 2;; esac
-case "$mode" in --unsigned|--signed) ;; *) exit 2;; esac
+case "$mode" in --unsigned|--signed|--prepare) ;; *) exit 2;; esac
 command -v fnpack >/dev/null
 mkdir -p "$out"
 work="$(mktemp -d)"
@@ -39,6 +39,13 @@ for size in (64, 256):
 PY
 for script in "$stage"/cmd/*; do bash -n "$script"; chmod 755 "$script"; done
 for file in "$stage"/config/* "$stage"/wizard/* "$stage"/app/ui/config; do python3 -m json.tool "$file" >/dev/null; done
+if [ "$mode" = --prepare ]; then
+ dest="$out/$arch"
+ [ ! -e "$dest" ] || { echo "Refusing to overwrite $dest" >&2; exit 1; }
+ mv -- "$stage" "$dest"
+ printf 'Prepared %s\n' "$dest"
+ exit 0
+fi
 if [ "$mode" = --unsigned ]; then
  (cd "$stage" && fnpack build --nosign)
 else
