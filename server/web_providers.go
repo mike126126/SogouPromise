@@ -247,6 +247,11 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
  _=http.NewResponseController(w).SetWriteDeadline(time.Now().Add(90*time.Second))
  ctx,cancel:=context.WithTimeout(r.Context(),45*time.Second);defer cancel()
  switch v.Action{
+ case "fnos_reset_local":
+  if !fnosStorageEnabled(){http.NotFound(w,r);return}
+  if !v.Consent{http.Error(w,"请确认备份旧标识目录",400);return}
+  if e:=fnosResetLocal(t.s,c,v.LocalFolder);e!=nil{http.Error(w,e.Error(),422);return}
+  writeJSON(w,map[string]any{"reset":true});return
  case "fnos_mkdir":
   if !fnosStorageEnabled(){http.NotFound(w,r);return}
   if e:=fnosMkdir(v.LocalFolder,v.FolderName);e!=nil{http.Error(w,"无法创建目录，请检查授权、名称及权限",422);return}
@@ -265,7 +270,7 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
    updateHome=(v.Action=="primary_update"||v.Action=="primary_test")== (a.target==c.target())
    if updateHome{dest=c;dest.Secondary=nil}else{dest=*c.Secondary}
   }
-  if e:=prepareStorage(ctx,t.s,&dest,v,!testOnly);e!=nil{http.Error(w,e.Error(),422);return}
+  if e:=prepareStorage(ctx,t.s,&dest,v,!testOnly);e!=nil{msg:=e.Error();if fnosStorageEnabled()&&v.Mode=="local"{msg=fnosStorageMessage(e)};http.Error(w,msg,422);return}
   if !updateHome&&(dest.target()==c.target()||sameStorage(dest,c)){http.Error(w,"不能选择同一个本地存储或目标",409);return}
   if testOnly{writeJSON(w,map[string]any{"verified":true});return}
   if updateHome{dest.Secondary=c.Secondary;dest.TencentID=c.TencentID;dest.TencentKey=c.TencentKey;dest.TencentOrigin=c.TencentOrigin;dest.LiveEnabled=c.LiveEnabled;c=dest}else{c.Secondary=&dest}
@@ -276,7 +281,7 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
  case "storage_test","storage_save":
   if c.Secondary!=nil{http.Error(w,"请在双存储管理中操作",409);return}
   if c.mode()!=""&&v.Mode!=""&&c.mode()!=v.Mode{http.Error(w,"切换存储方式需要迁移；请新增副存储",409);return}
-  if e:=prepareStorage(ctx,t.s,&c,v,v.Action=="storage_save");e!=nil{http.Error(w,e.Error(),422);return}
+  if e:=prepareStorage(ctx,t.s,&c,v,v.Action=="storage_save");e!=nil{msg:=e.Error();if fnosStorageEnabled()&&v.Mode=="local"{msg=fnosStorageMessage(e)};http.Error(w,msg,422);return}
   if v.Action=="storage_test"{writeJSON(w,map[string]any{"verified":true,"storage_mode":c.mode(),"report":"存储读写、校验、分段读取及隐私检测通过。"});return}
  case "ai_models","ai_save":
   if v.AIKey!=""{c.AIKey=v.AIKey}

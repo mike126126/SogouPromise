@@ -79,7 +79,7 @@ const ProviderPanel=(()=>{
      const fields=find('provider-storage-fields');
      if(selected('provider-storage-mode')==='local'){
       if(!settings.fnos_storage){fields.innerHTML='<div class="provider-note"><strong>录音保存目录</strong><code>'+escape(settings.local_path||'.sogoupromise-data/audio')+'</code><span>专用私有目录，可映射 NAS。安装时自动初始化，不覆盖已有数据。</span></div>';return}
-      fields.innerHTML='<div class="provider-note"><strong>录音保存目录</strong><code id="fnos-selected">'+escape(selectedFolder?selectedFolder+'/audio':'尚未选择')+'</code><span>请先在飞牛应用中心授权所需存储空间或文件夹。录音将保存在选定目录的私有 audio 子目录。</span>'+(existing?'<span>已有存储不能直接改路径；请新增副存储，待同步完成后切换。</span>':'')+'</div>'+(existing?'':button('fnos-browse','选择目录')+'<div id="fnos-folders"></div>');
+      fields.innerHTML='<div class="provider-note"><strong>录音保存目录</strong><code id="fnos-selected">'+escape(selectedFolder?selectedFolder+'/audio':'尚未选择')+'</code><span>请先在飞牛应用中心授权所需存储空间或文件夹。录音将保存在选定目录的私有 audio 子目录。</span>'+(existing?'<span>已有存储不能直接改路径；请新增副存储，待同步完成后切换。</span>':'')+'</div>'+(existing?'':button('fnos-browse','选择目录')+'<div id="fnos-folders"></div><div id="fnos-reset"></div>');
       if(existing)return;
       let directory='',parents=[],seq=0;
       const formatSize=n=>Number.isFinite(n)?(n/1073741824).toFixed(1)+' GiB':'未知';
@@ -96,7 +96,7 @@ const ProviderPanel=(()=>{
         box.querySelectorAll('[data-fnos-index]').forEach(b=>b.onclick=()=>{parents.push(directory);browse(data.folders[Number(b.dataset.fnosIndex)].path)});
         if(path){
          find('fnos-up').onclick=()=>browse(parents.pop()||'');
-         find('fnos-select').onclick=()=>{selectedFolder=directory;find('fnos-selected').textContent=directory+'/audio';box.innerHTML=''};
+         find('fnos-select').onclick=()=>{selectedFolder=directory;find('fnos-selected').textContent=directory+'/audio';box.innerHTML='';find('fnos-reset').innerHTML='';notify('')};
          find('fnos-new').onclick=()=>{const create=find('fnos-create');create.innerHTML=field('fnos-name','新建文件夹名称')+button('fnos-mkdir','创建',true);action('fnos-mkdir',async()=>{const name=val('fnos-name');if(!name)throw Error('请输入文件夹名称');await api('/v1/admin/settings/providers',{action:'fnos_mkdir',local_folder:directory,folder_name:name});await browse(directory)})};
         }
        }catch(e){if(visible()&&token===seq&&find('fnos-folders')===box)box.textContent=e.message||'目录读取失败'}
@@ -128,8 +128,26 @@ const ProviderPanel=(()=>{
     if(storage_mode==='local'&&settings.fnos_storage&&!selectedFolder)throw Error('请先选择飞牛授权目录');
     return {action,storage_mode,...(storage_mode==='local'&&settings.fnos_storage?{local_folder:selectedFolder}:{}),...(storage_mode==='cloud'?{provider,access_key:val('provider-access').trim(),secret_key:val('provider-secret').trim(),bucket:val('provider-bucket').trim(),endpoint:val('provider-endpoint').trim(),region:val('provider-region').trim(),path_style:!!find('provider-path')?.checked}:{})}
    }
-   action('provider-test',async()=>{notify('正在检测存储读写与完整性…');await api('/v1/admin/settings/providers',request(true));if(visible())notify('存储检测通过。尚未保存配置。')});
-   action('provider-save',async()=>{notify('正在验证并保存…');const v=await api('/v1/admin/settings/providers',request(false));save(v);if(!visible())return;if(wizard)onNext(v);else{render('storage');notify('存储配置已保存。')}});
+   async function storageRequest(test){
+    const reset=find('fnos-reset');if(reset)reset.innerHTML='';
+    const req=request(test);
+    try{return await api('/v1/admin/settings/providers',req)}
+    catch(e){
+     if(visible()&&reset&&find('fnos-reset')===reset&&!existing&&req.storage_mode==='local'&&settings.fnos_storage&&e.message==='该目录仅有旧实例的存储标识，可安全重新初始化'){
+      reset.innerHTML='<div class="provider-note"><strong>检测到旧实例存储标识</strong><span>该 audio 目录没有录音。可保留旧目录为备份，再重新检测并保存。</span></div>'+button('fnos-reset-local','安全重新初始化');
+      action('fnos-reset-local',async()=>{
+       if(selectedFolder!==req.local_folder||selected('provider-storage-mode')!=='local')throw Error('目录已变化，请重新检测');
+       if(!confirm('确认重新初始化此目录？请确保旧服务已停止。旧 audio 目录将完整备份，不会删除任何文件，也不会改变主存储。'))return;
+       await api('/v1/admin/settings/providers',{action:'fnos_reset_local',local_folder:req.local_folder,consent:true});
+       if(!visible())return;
+       reset.innerHTML='';notify('旧目录已安全备份，请重新测试连接并保存配置。')
+      })
+     }
+     throw e
+    }
+   }
+   action('provider-test',async()=>{notify('正在检测存储读写与完整性…');await storageRequest(true);if(visible())notify('存储检测通过。尚未保存配置。')});
+   action('provider-save',async()=>{notify('正在验证并保存…');const v=await storageRequest(false);save(v);if(!visible())return;if(wizard)onNext(v);else{render('storage');notify('存储配置已保存。')}});
    action('storage-refresh',async()=>{save(await api('/v1/admin/settings/providers'));render('storage')});
    action('storage-switch',async()=>{if(!confirm('确认切换主副存储？原数据不会删除。'))return;save(await api('/v1/admin/settings/providers',{action:'storage_switch',consent:true}));render('storage');notify('主副存储已切换。')});
    action('storage-disable',async()=>{if(!confirm('确认停用副存储？副存储原文件保留，后续不会继续同步。'))return;save(await api('/v1/admin/settings/providers',{action:'storage_disable_secondary',consent:true}));render('storage');notify('副存储已停用，历史文件保留。')});

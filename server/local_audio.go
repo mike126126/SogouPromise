@@ -153,6 +153,11 @@ func (d *localAudioStore) probe(ctx context.Context, fresh, save bool) error {
 		names, er := dir.Readdirnames(1)
 		dir.Close()
 		if er != io.EOF || len(names) != 0 {
+			if d.fnos {
+				if _, err := fnosStaleMarker(r, d.id); err == nil {
+					return errFNOSStaleMarker
+				}
+			}
 			return errors.New("local_storage_directory_not_empty_or_wrong_instance")
 		}
 		newMarker = true
