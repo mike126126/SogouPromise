@@ -171,8 +171,8 @@ func serveSetupAsset(w http.ResponseWriter,r *http.Request){
 }
 func(t *webRuntime) createAdmin(w http.ResponseWriter,r *http.Request,origin string){
  if r.Method!="POST"||r.Header.Get("Origin")!=origin{http.Error(w,"origin or method rejected",403);return}
- // A fresh NAS is initialized locally, never through a public reverse proxy.
- if fnosStorageEnabled()&&!strings.HasPrefix(origin,"http://"){http.Error(w,"请先在局域网通过 NAS IP 和端口完成首次初始化",403);return}
+ // Both direct LAN and trusted HTTPS origins are allowed. ServeHTTP has
+ // already verified the transport and Host; initialization remains one-time.
  if !t.gate.TryLock(){http.Error(w,"installation busy; retry",409);return};defer t.gate.Unlock()
  if t.handler!=nil{http.Error(w,"installation already completed",409);return}
  var req loginRequest
