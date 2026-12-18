@@ -1,4 +1,23 @@
 #!/bin/bash
-# No deletion of user-authorized audio, database, credentials or other files.
-# fnOS itself owns removal of package-private paths.
-exit 0
+set -eu
+source "$(dirname "$0")/common"
+ensure_user
+# Keep is intentionally a no-op. The framework owns the parent directories.
+# Never delete recordings in independently authorized folders or cloud storage.
+case "${wizard_data_action:-keep}" in
+ keep) exit 0;;
+ delete)
+  [ -e "$DATA" ] || exit 0
+  [ -d "$DATA" ] && [ ! -L "$DATA" ] || { fail "应用数据目录异常，拒绝删除"; exit 1; }
+  base="$(realpath -e -- "$TRIM_PKGVAR")"
+  actual="$(realpath -e -- "$DATA")"
+  [ "$base" != / ] && [ "$actual" = "$base/instance" ] && [ -O "$DATA" ] || { fail "应用数据目录越界，拒绝删除"; exit 1; }
+  if [ -e "$DATA/server.lock" ]; then
+   [ -f "$DATA/server.lock" ] && [ ! -L "$DATA/server.lock" ] || { fail "数据库锁异常，拒绝删除"; exit 1; }
+   exec 8<"$DATA/server.lock"
+   flock -n -x 8 || { fail "数据库仍在使用，拒绝删除"; exit 1; }
+  fi
+  rm -rf --one-file-system -- "$DATA"
+  ;;
+ *) fail "无效的数据保留选项，拒绝删除"; exit 1;;
+esac

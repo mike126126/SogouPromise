@@ -4,6 +4,15 @@ source "$(dirname "$0")/common"
 ensure_user
 mkdir -p "$TRIM_PKGETC" "$TRIM_PKGVAR"
 validate_port "${wizard_port:-}" || exit 1
-# Never overwrite a previous installation's configuration or instance.
-[ ! -e "$PORTFILE" ] || { fail "检测到已有应用配置，拒绝覆盖"; exit 1; }
+# Reinstall may retain both etc and var. Never recreate or overwrite the instance.
+if [ -e "$DATA" ] || [ -L "$DATA" ]; then
+ [ -d "$DATA" ] && [ ! -L "$DATA" ] && [ -O "$DATA" ] || { fail "保留的应用数据目录权限异常，请勿删除数据"; exit 1; }
+ if [ -n "$(ls -A -- "$DATA")" ]; then
+  [ -f "$DATA/app.sqlite" ] && [ ! -L "$DATA/app.sqlite" ] && [ -s "$DATA/app.sqlite" ] || { fail "保留的数据缺少数据库，请检查原数据目录"; exit 1; }
+ fi
+fi
+if [ -e "$PORTFILE" ] || [ -L "$PORTFILE" ]; then
+ [ -f "$PORTFILE" ] && [ ! -L "$PORTFILE" ] && [ -O "$PORTFILE" ] || { fail "保留的端口配置权限异常"; exit 1; }
+fi
+# The new wizard value also controls the desktop entry. Only update the port.
 write_private "$PORTFILE" "$wizard_port"

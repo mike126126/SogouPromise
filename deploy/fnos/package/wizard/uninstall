@@ -1,25 +1,30 @@
 [
   {
-    "stepTitle": "卸载前请备份",
+    "stepTitle": "卸载搜狗之约",
     "items": [
       {
         "type": "tips",
-        "helpText": "应用不会主动删除用户授权目录内的录音。飞牛系统可能删除应用私有数据库及配置。请先备份数据库、密钥及配置，否则历史逐字稿、总结和录音索引可能无法恢复。"
+        "helpText": "默认保留应用数据库、账号、AI 配置、设备绑定及暂存数据，便于重新安装。请选择飞牛系统的保留应用文件选项（如有），重装时选择原存储空间。独立录音目录和云存储不会被卸载操作删除。"
       },
       {
-        "type": "checkbox",
-        "field": "wizard_confirm_uninstall",
-        "label": "我已备份应用数据，确认卸载",
+        "type": "radio",
+        "field": "wizard_data_action",
+        "label": "应用数据",
+        "initValue": "keep",
         "options": [
           {
-            "label": "确认",
-            "value": "yes"
+            "label": "保留数据（推荐）",
+            "value": "keep"
+          },
+          {
+            "label": "删除应用私有数据（不可恢复）",
+            "value": "delete"
           }
         ],
         "rules": [
           {
             "required": true,
-            "message": "请先备份并确认"
+            "message": "请选择如何处理应用数据"
           }
         ]
       }

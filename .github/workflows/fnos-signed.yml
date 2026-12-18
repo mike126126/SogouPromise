@@ -81,7 +81,50 @@ jobs:
               member="$(grep -Fx "$entry" "$signing/entries" || grep -Fx "./$entry" "$signing/entries")"
               [ -n "$member" ]
             done
-            certmember="$(grep -E '^(\./)?META-INF/developer\.crt$' "$signing/entries")"
+            manifestmember="$(grep -E '^(\./)?manifest
+            tar -xOzf "$dest" "$certmember" > "$signing/embedded.crt"
+            openssl x509 -in "$signing/embedded.crt" -outform DER > "$signing/embedded.der"
+            openssl x509 -in "$signing/developer.crt" -outform DER > "$signing/source.der"
+            cmp "$signing/source.der" "$signing/embedded.der"
+            if grep -Ei '(^|/)(developer\.key|[^/]+\.csr)$' "$signing/entries"; then
+              echo "Unexpected signing material in FPK"; exit 1
+            fi
+            echo "Signed and checked $arch FPK"
+            (cd "$RUNNER_TEMP/fnos-signed-dist" && sha256sum "$(basename "$dest")" > "$(basename "$dest").sha256")
+          done
+          (cd "$RUNNER_TEMP/fnos-signed-dist" && sha256sum -c *.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SogouPromise-fnos-signed
+          path: ${{ runner.temp }}/fnos-signed-dist/
+          if-no-files-found: error
+          retention-days: 30
+ "$signing/entries")"
+            tar -xOzf "$dest" "$manifestmember" > "$signing/manifest"
+            grep -Fxq 'appname=sogoupromise' "$signing/manifest"
+            grep -Fxq 'maintainer=林浩楠' "$signing/manifest"
+            grep -Fxq 'maintainer_url=https://linhaonan.com' "$signing/manifest"
+            grep -Fxq 'distributor=SogouPromise' "$signing/manifest"
+            grep -Fxq 'distributor_url=https://github.com/mike126126/SogouPromise' "$signing/manifest"
+            certmember="$(grep -E '^(\./)?META-INF/developer\.crt
+            tar -xOzf "$dest" "$certmember" > "$signing/embedded.crt"
+            openssl x509 -in "$signing/embedded.crt" -outform DER > "$signing/embedded.der"
+            openssl x509 -in "$signing/developer.crt" -outform DER > "$signing/source.der"
+            cmp "$signing/source.der" "$signing/embedded.der"
+            if grep -Ei '(^|/)(developer\.key|[^/]+\.csr)$' "$signing/entries"; then
+              echo "Unexpected signing material in FPK"; exit 1
+            fi
+            echo "Signed and checked $arch FPK"
+            (cd "$RUNNER_TEMP/fnos-signed-dist" && sha256sum "$(basename "$dest")" > "$(basename "$dest").sha256")
+          done
+          (cd "$RUNNER_TEMP/fnos-signed-dist" && sha256sum -c *.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SogouPromise-fnos-signed
+          path: ${{ runner.temp }}/fnos-signed-dist/
+          if-no-files-found: error
+          retention-days: 30
+ "$signing/entries")"
             tar -xOzf "$dest" "$certmember" > "$signing/embedded.crt"
             openssl x509 -in "$signing/embedded.crt" -outform DER > "$signing/embedded.der"
             openssl x509 -in "$signing/developer.crt" -outform DER > "$signing/source.der"

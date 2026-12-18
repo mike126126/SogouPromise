@@ -27,7 +27,39 @@ if "$cmd/main" status; then echo "still running after upgrade_init"; exit 1; els
 "$cmd/main" status
 "$cmd/main" stop
 test -s "$TRIM_PKGVAR/instance/app.sqlite"
+# Retained var/ and etc/ simulate the framework's keep-data behavior.
+# Assert byte identity through uninstall/reinstall hooks, then actually reopen.
+printf 'recording-owned-by-user' > "$TRIM_DATA_ACCESSIBLE_PATHS/keep.txt"
+python3 - "$TRIM_PKGVAR/instance/app.sqlite" <<'PY'
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("CREATE TABLE IF NOT EXISTS lifecycle_test_marker (value TEXT)")
+    db.execute("INSERT INTO lifecycle_test_marker VALUES ('retained')")
+PY
+head -c 32 /dev/urandom > "$TRIM_PKGVAR/instance/master.key"
+chmod 600 "$TRIM_PKGVAR/instance/master.key"
+sha256sum "$TRIM_PKGVAR/instance/app.sqlite" "$TRIM_PKGVAR/instance/master.key" > "$work/keep.sha256"
+export wizard_data_action=keep
+"$cmd/uninstall_init"
 "$cmd/uninstall_callback"
-test -s "$TRIM_PKGVAR/instance/app.sqlite"
-test -d "$TRIM_DATA_ACCESSIBLE_PATHS"
-echo "Native lifecycle simulation passed"
+"$cmd/install_init"
+"$cmd/install_callback"
+sha256sum -c "$work/keep.sha256"
+# Simulate fnOS retaining var/ while recreating etc/.
+rm -- "$TRIM_PKGETC/service.port"
+"$cmd/install_callback"
+sha256sum -c "$work/keep.sha256"
+"$cmd/main" start
+"$cmd/main" status
+"$cmd/main" stop
+python3 - "$TRIM_PKGVAR/instance/app.sqlite" <<'PY'
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    assert db.execute("SELECT value FROM lifecycle_test_marker").fetchone() == ("retained",)
+PY
+export wizard_data_action=delete
+"$cmd/uninstall_init"
+"$cmd/uninstall_callback"
+test ! -e "$TRIM_PKGVAR/instance"
+test -f "$TRIM_DATA_ACCESSIBLE_PATHS/keep.txt"
+echo "Native lifecycle keep/reinstall/delete simulation passed"
