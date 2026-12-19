@@ -130,6 +130,8 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.api.session(w, r)
 	case "/v3/sync/record":
 		p.api.registerRecord(w, r)
+	case "/v3/android/companion":
+		p.api.androidCompanion(w, r)
 	case "/v3/android/record":
 		p.api.androidRegister(w, r)
 	case "/v3/device/library/original-name":

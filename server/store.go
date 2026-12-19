@@ -106,6 +106,7 @@ func openStore(root string)(*store,error){
  if _,e=tx.Exec(librarySchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(stageBSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(androidIngestSchema);e!=nil{tx.Rollback();return fail(e)}
+ if _,e=tx.Exec(androidCompanionSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(imageDocumentSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(imageAISchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec("INSERT OR IGNORE INTO image_ai_jobs(device_id,document_id) SELECT device_id,document_id FROM image_documents WHERE state='stored'");e!=nil{tx.Rollback();return fail(e)}

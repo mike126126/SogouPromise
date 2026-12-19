@@ -58,6 +58,19 @@ func testAndroidLocalIngestNoPaidASR(t *testing.T,format string){
  for i:=0;i<2;i++{if ok,e:=b.step(context.Background());e!=nil||!ok{t.Fatal("AI downstream",ok,e)}}
  if len(ai.calls)!=2||ai.calls[0]!="proofread:"||ai.calls[1]!="summary:general"{t.Fatal("unexpected AI calls",ai.calls)}
  p.request("POST","/v1/admin/records/processing",processingRequest{dev,rec,"retry","asr",""},"",true,nil,409)
+ // The same record receives the missing original without resetting ASR.
+ otherFormat:="mp3";if format=="mp3"{otherFormat="wav"}
+ companion:=uploadIdentity{1,dev,rec,otherFormat,int64(len(audio)),hashHex(audio)}
+ p.request("POST","/v1/uploads/status",companion,token,false,nil,409)
+ if format=="mp3"{p.request("POST","/v3/android/companion",companion,token,false,nil,409)}
+ if _,e=s.db.Exec("INSERT INTO sync_settings(id,backup_original) VALUES(1,1) ON CONFLICT(id) DO UPDATE SET backup_original=1");e!=nil{t.Fatal(e)}
+ p.request("POST","/v3/android/companion",companion,otherToken,false,nil,401)
+ p.request("POST","/v3/android/companion",companion,token,false,nil,200)
+ p.request("POST","/v3/android/companion",companion,token,false,nil,200)
+ p.upload(companion,token,audio)
+ if e=s.db.QueryRow("SELECT state,model,attempts FROM ai_jobs WHERE device_id=? AND record_id=? AND kind='asr'",dev,rec).Scan(&state,&model,&attempts);e!=nil||state!="done"||model!="sogou-local"{t.Fatal(state,model,e)}
+ var count int;if e=s.db.QueryRow("SELECT count(*) FROM uploads WHERE device_id=? AND record_id=?",dev,rec).Scan(&count);e!=nil||count!=2{t.Fatal(count,e)}
+ if ok,e:=b.step(context.Background());e!=nil||!ok{t.Fatal("companion remote copy",ok,e)}
  // Explicit cloud mode is distinct, and cannot submit a local result.
  cloud:=meta;cloud.Record=strings.Repeat("a",64);cloud.Engine="cloud"
  p.request("POST","/v3/android/record",cloud,token,false,nil,200)
@@ -70,6 +83,7 @@ func testAndroidLocalIngestNoPaidASR(t *testing.T,format string){
  // Deletion stays authoritative even on exact retries.
  row:=p.record(dev,rec)
  p.request("POST","/v1/admin/records/action",libraryAction{Device:dev,Record:rec,Request:strings.Repeat("e",32),Action:"delete_cloud",Revision:row.Revision},"",true,nil,200)
+ p.request("POST","/v3/android/companion",companion,token,false,nil,410)
  p.request("POST","/v3/android/record",meta,token,false,nil,410)
  p.request("POST","/v3/android/transcript",transcript,token,false,headers,410)
 }
