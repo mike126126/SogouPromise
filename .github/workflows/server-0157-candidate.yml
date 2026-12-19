@@ -37,8 +37,9 @@ jobs:
           (cd server && GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/SogouPromise-0.15.8-linux-arm64 .)
           test "$(dist/SogouPromise-0.15.8-linux-amd64 --schema-version)" = 15
           cp deploy/manage.py dist/manage.py
+          cp scripts/original-file-inventory.py dist/original-file-inventory.py
           cp docs/server-prelaunch-0.15.7.md dist/README.md
-          (cd dist && sha256sum SogouPromise-* manage.py README.md > SHA256SUMS)
+          (cd dist && sha256sum SogouPromise-* manage.py original-file-inventory.py README.md > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: SogouPromise-0.15.8-Linux-Candidate
