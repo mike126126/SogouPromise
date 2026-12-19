@@ -140,11 +140,34 @@ final class CloudSpool {
                 offer.put("format","mp3").put("size",chosenSize).put("sha256",mp3Hash);
             }
             if(!chosen.equals(RecordingAudio.preferred(source,System.currentTimeMillis())))continue;
-            String record=sendTo(c,e,chosen,offer,text,guard,"org.sogoupromise.agent.spool.v193");
+            byte[] segments=confirmedTiming(result);
+            if(segments!=null)offer.put("segments_size",segments.length).put("segments_sha256",sha(segments));
+            String record=sendTo(c,e,chosen,offer,text,segments,guard,"org.sogoupromise.agent.spool.v193");
             if(!recordId(e).equals(record))throw new IOException("Unexpected automatic record identity");
             return true;
         }
         return false;
+    }
+    // ASR checkpoint intervals are real audio windows (not sentence-level
+    // alignment). If the old result lacks valid intervals, send text only.
+    static byte[] confirmedTiming(JSONObject result)throws Exception{
+        JSONArray source=result.optJSONArray("segments");
+        if(source==null||source.length()>10000)return null;
+        JSONArray parts=new JSONArray();StringBuilder joined=new StringBuilder();long previous=-1;
+        for(int i=0;i<source.length();i++){
+            JSONObject v=source.getJSONObject(i);
+            if(!v.optBoolean("confirmed")||!v.optBoolean("cleanup_ok"))return null;
+            long start=v.optLong("start_ms",-1),end=v.optLong("end_ms",-1);
+            if(start<0||start<previous||end<=start)return null;previous=end;
+            String text=v.getString("text");
+            if(text.isEmpty())continue;
+            if(text.trim().isEmpty()||text.getBytes("UTF-8").length>32000)return null;
+            if(joined.length()>0)joined.append('\n');joined.append(text);
+            parts.put(new JSONObject().put("start",start/1000.0).put("speaker","").put("text",text));
+        }
+        if(parts.length()==0||!joined.toString().equals(result.getString("transcript")))return null;
+        byte[] raw=parts.toString().getBytes("UTF-8");
+        return raw.length<=4*1024*1024?raw:null;
     }
     private static JSONObject reply(InputStream in)throws Exception{
         ByteArrayOutputStream b=new ByteArrayOutputStream();int x;
@@ -155,9 +178,9 @@ final class CloudSpool {
         return o;
     }
     private static String send(Context c,HistoryImport.Entry e,File source,JSONObject offer,byte[] text,AutoDispatch.Guard guard)throws Exception{
-        return sendTo(c,e,source,offer,text,guard,"org.sogoupromise.agent.spool.v19");
+        return sendTo(c,e,source,offer,text,null,guard,"org.sogoupromise.agent.spool.v19");
     }
-    private static String sendTo(Context c,HistoryImport.Entry e,File source,JSONObject offer,byte[] text,AutoDispatch.Guard guard,String socket)throws Exception{
+    private static String sendTo(Context c,HistoryImport.Entry e,File source,JSONObject offer,byte[] text,byte[] segments,AutoDispatch.Guard guard,String socket)throws Exception{
         long audioSize=offer.getLong("size"),audioMtime=source.lastModified();
         if(source.length()!=audioSize)throw new IOException("Source changed");
         try(LocalSocket s=new LocalSocket()){
@@ -175,6 +198,7 @@ final class CloudSpool {
                 if(audio.read()!=-1)throw new IOException("Source grew");
             }
             for(int p=0;p<text.length;){guard.check();int n=Math.min(65536,text.length-p);out.write(text,p,n);p+=n;}
+            if(segments!=null)for(int p=0;p<segments.length;){guard.check();int n=Math.min(65536,segments.length-p);out.write(segments,p,n);p+=n;}
             guard.check();
             if(source.length()!=audioSize||source.lastModified()!=audioMtime)throw new IOException("Source changed");
             File original=new File(e.path);if(!original.isFile()||original.length()!=e.size||original.lastModified()!=e.mtime)throw new IOException("ASR source changed");

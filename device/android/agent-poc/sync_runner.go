@@ -203,6 +203,7 @@ func(r *syncRunner) uploadFrom(ctx context.Context,root string,m spoolManifest,p
  if e:=guard();e!=nil{return "",e}
  if !verifySpoolFile(filepath.Join(root,"transcript.txt"),m.Offer.TextSize,m.Offer.TextSHA){return "",errors.New("local transcript integrity failed")}
  raw,e:=os.ReadFile(filepath.Join(root,"transcript.txt"));if e!=nil||!utf8.Valid(raw)||digest(raw)!=m.Offer.TextSHA{return "",errors.New("local transcript unavailable")}
+ parts,e:=readSpoolSegments(root,m.Offer);if e!=nil{return "",e}
  f,e:=os.Open(filepath.Join(root,m.Offer.audioName()));if e!=nil{return "",errors.New("private audio unavailable")};defer f.Close()
  t,e:=newSyncTransport(r.cloud.client,b);if e!=nil{return "",e}
  if e=guard();e!=nil{return "",e}
@@ -211,7 +212,7 @@ func(r *syncRunner) uploadFrom(ctx context.Context,root string,m spoolManifest,p
  if model["model"]!="E2"||model["device_id"]!=m.Device{return "",errors.New("model confirmation failed")}
  meta:=syncRegistration{m.Device,m.Record,1,p.Created,p.Name,"local",m.Offer.audioFormat(),m.Offer.Size,m.Offer.SHA}
  ack,e:=t.upload(ctx,meta,f,guard,p.OriginalFilename);if e!=nil{return "",e}
- if e=t.submitLocal(ctx,meta,ack,string(raw),nil,guard);e!=nil{return "",e}
+ if e=t.submitLocal(ctx,meta,ack,string(raw),parts,guard);e!=nil{return "",e}
  return ack.Receipt,nil
 }
 

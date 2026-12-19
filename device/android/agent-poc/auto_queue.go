@@ -106,7 +106,7 @@ func(q *autoQueue) reclaim(id string)error{
  if !q.completed(id){return errors.New("verified receipt required")}
  root:=q.recordDir(id)
  m,e:=q.manifest(id);if e!=nil{return e}
- for _,name:=range []string{m.Offer.audioName(),"transcript.txt"}{
+ for _,name:=range []string{m.Offer.audioName(),"transcript.txt","segments.json"}{
   p:=filepath.Join(root,name)
   st,e:=os.Lstat(p);if os.IsNotExist(e){continue};if e!=nil{return e}
   if !st.Mode().IsRegular()||st.Mode().Perm()!=0600{return errors.New("unexpected staging file")}
@@ -127,9 +127,9 @@ func(q *autoQueue) admit(offer spoolOffer)error{
   total++
   p,e:=q.progress(id);if e!=nil{return e}
   if p.Phase=="done"{if e=q.reclaim(id);e!=nil{return e};continue}
-  pending++;bytes+=m.Offer.Size+m.Offer.TextSize
+  pending++;bytes+=m.Offer.Size+m.Offer.TextSize+m.Offer.SegmentsSize
  }
- if total>=autoQueueMaxRecords||pending>=autoQueueMaxPending||bytes+offer.Size+offer.TextSize>autoQueueMaxBytes{return errors.New("automatic queue quota reached")}
+ if total>=autoQueueMaxRecords||pending>=autoQueueMaxPending||bytes+offer.Size+offer.TextSize+offer.SegmentsSize>autoQueueMaxBytes{return errors.New("automatic queue quota reached")}
  return nil
 }
 func(q *autoQueue) status(id string)(syncProgress,error){

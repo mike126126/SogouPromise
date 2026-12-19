@@ -13,7 +13,7 @@ func TestPrivateSpoolInterruptedAndVerified(t *testing.T){
  dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  root:=filepath.Join(dir,"spool");if e:=os.Mkdir(root,0700);e!=nil{t.Fatal(e)}
  audio:=[]byte(strings.Repeat("wave",100000));text:=[]byte("本地测试")
- offer:=spoolOffer{"1797309392",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(text)),digest(text),""}
+ offer:=spoolOffer{"1797309392",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(text)),digest(text),"",0,""}
  s:=state{Config:config{Schema:1,Revision:1,Engine:"local"},Recordings:[]recordingTask{{offer.ID,offer.Fingerprint,"local","local_done"}}}
  if e:=persist(dir,s);e!=nil{t.Fatal(e)}
  b:=cloudDisk{Schema:1,Device:strings.Repeat("b",32),Origin:"https://example.com",Token:strings.Repeat("c",64)}

@@ -20,7 +20,7 @@ import(
 func TestAuthorizedSyncPermitAndRecovery(t *testing.T){
  dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  audio:=[]byte(strings.Repeat("wav",200));txt:=[]byte("本地文字")
- offer:=spoolOffer{"1797315053",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt),""}
+ offer:=spoolOffer{"1797315053",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt),"",0,""}
  s:=state{Config:config{Schema:1,Revision:1,Engine:"local"},Recordings:[]recordingTask{{offer.ID,offer.Fingerprint,"local","local_done"}}}
  if e:=persist(dir,s);e!=nil{t.Fatal(e)}
  var calls atomic.Int32
@@ -110,7 +110,7 @@ func TestAuthorizedSyncPermitAndRecovery(t *testing.T){
 func TestAutoRunnerPermitAndRecovery(t *testing.T){
  dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  audio:=[]byte(strings.Repeat("wav",200));txt:=[]byte("本地文字")
- offer:=spoolOffer{"1797315053",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt),"mp3"}
+ offer:=spoolOffer{"1797315053",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt),"mp3",0,""}
  s:=state{Config:config{Schema:1,Revision:1,Engine:"local"},Recordings:[]recordingTask{{offer.ID,offer.Fingerprint,"local","local_done"}}}
  if e:=persist(dir,s);e!=nil{t.Fatal(e)}
  var calls atomic.Int32
