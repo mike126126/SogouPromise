@@ -202,7 +202,7 @@ func (b *stageB) transcribeTencent(ctx context.Context, w aiWork) (string, []pwa
 	if errors.Is(e, sql.ErrNoRows) {
 		// A durable intent prevents automatic duplicate paid requests after an
 		// ambiguous network failure or a crash between submission and receipt.
-		link, err := b.asrDeliveryURL(ctx, w.id)
+		payload, err := b.tencentTaskPayload(ctx, w.id)
 		if err != nil {
 			return "", nil, err
 		}
@@ -210,7 +210,7 @@ func (b *stageB) transcribeTencent(ctx context.Context, w aiWork) (string, []pwa
 		if err != nil {
 			return "", nil, err
 		}
-		result, err := b.tencent.call(ctx, "CreateRecTask", map[string]any{"EngineModelType": "16k_zh", "ChannelNum": 1, "ResTextFormat": 3, "SourceType": 0, "Url": link, "SpeakerDiarization": 1})
+		result, err := b.tencent.call(ctx, "CreateRecTask", payload)
 		if err != nil {
 			if result.Response.Error != nil {
 				_, _ = b.s.db.Exec("DELETE FROM tencent_tasks WHERE device_id=? AND record_id=? AND task_id=0", w.device, w.record)

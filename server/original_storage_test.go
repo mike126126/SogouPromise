@@ -8,6 +8,7 @@ import (
  "net/url"
  "os"
  "path/filepath"
+ "strconv"
  "strings"
  "testing"
 )
@@ -100,6 +101,25 @@ func TestOriginalNameLocalDualMigration(t *testing.T){
  if _,e=s.db.Exec("UPDATE storage_roles SET active=? WHERE id=1",z);e!=nil{t.Fatal(e)}
  r,e:=dual.openRange(ctx,id,0,id.Bytes-1);if e!=nil{t.Fatal(e)}
  v,e:=io.ReadAll(r);r.Close();if e!=nil||!bytes.Equal(v,raw){t.Fatal("failover read mismatch",e)}
+ // Inline short audio must be byte-exact without any public URL.
+ payload,e:=b.tencentTaskPayload(ctx,id);if e!=nil{t.Fatal(e)}
+ if payload["SourceType"]!=1||payload["DataLen"]!=id.Bytes||!bytes.Equal(payload["Data"].([]byte),raw)||payload["Url"]!=nil{t.Fatal("invalid inline ASR payload")}
+ // Dual storage can use a verified cloud replica independently of the
+ // initial or current NAS role; a missing receipt must not sign a URL.
+ cloud:=&dogeStore{prefix:"test",physical:"private",endpoint:"example.invalid",region:"test",creds:dogeCredentials{Access:"test",Secret:"secret"}}
+ probes:=0
+ cloud.client=&http.Client{Transport:originalNameTransport(func(r *http.Request)(*http.Response,error){
+  probes++
+  if r.Header.Get("Range")!="bytes=0-0"||r.URL.Query().Get("X-Amz-Signature")==""{t.Fatal("invalid preflight")}
+  return &http.Response{StatusCode:206,ContentLength:1,Header:http.Header{"Content-Range":[]string{"bytes 0-0/"+strconv.FormatInt(id.Bytes,10)}},Body:io.NopCloser(bytes.NewReader(raw[:1]))},nil
+ })}
+ mixed:=&dualStore{s:s,home:dual.home,backup:storageDestination{target:z,remote:cloud}}
+ delivery:=&stageB{s:s,remote:mixed,tencent:&tencentASR{origin:"https://nas.example.invalid:51888"}}
+ if _,e=s.db.Exec("UPDATE storage_roles SET active=? WHERE id=1",a);e!=nil{t.Fatal(e)}
+ link,e:=delivery.asrDeliveryURL(ctx,id);if e!=nil||!strings.Contains(link,"private.example.invalid")||probes!=1{t.Fatal("verified standby not selected",e)}
+ if _,e=s.db.Exec("UPDATE storage_copies SET verified=0 WHERE target=?",z);e!=nil{t.Fatal(e)}
+ link,e=delivery.asrDeliveryURL(ctx,id);if e!=nil||!strings.HasPrefix(link,"https://nas.example.invalid:51888/v1/asr/audio?")||probes!=1{t.Fatal("unverified standby selected",e)}
+ if _,e=s.db.Exec("UPDATE storage_copies SET verified=1 WHERE target=?",z);e!=nil{t.Fatal(e)}
  // Same name of another recording is assigned a distinct directory.
  rec2:=strings.Repeat("b",64);p.request("POST","/v3/sync/record",liveMetadata{dev,rec2,7,"2026-12-18 11:24:27"},token,false,nil,200)
  id2:=id;id2.Record=rec2
