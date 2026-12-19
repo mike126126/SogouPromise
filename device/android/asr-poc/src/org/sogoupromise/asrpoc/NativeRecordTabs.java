@@ -20,7 +20,11 @@ final class NativeRecordTabs {
     private final Handler handler=new Handler(Looper.getMainLooper());
     private LinearLayout tabs;
     private ScrollView summary;
-    private TextView summaryText,summaryTab,rawTab;
+    private TextView summaryText,summaryTab,rawTab,header;
+    private CharSequence originalHeader;
+    private String appliedHeader;
+    private int headerLines;
+    private android.text.TextUtils.TruncateAt headerEllipsize;
     private String identity;
     private HistoryImport.Entry entry;
     private JSONObject result;
@@ -82,8 +86,21 @@ final class NativeRecordTabs {
         return v;
     }
     boolean attached(){return tabs!=null;}
+    private void collectHeader(View v,List<TextView> out){
+        if(v.getVisibility()!=View.VISIBLE)return;
+        if(v instanceof TextView){TextView t=(TextView)v;String label=t.getText().toString().replaceAll("\\s+","");if(label.matches("[0-9]{1,3}h[0-9]{1,2}m[0-9]{1,2}s")||label.matches("[0-9]{1,3}:[0-9]{2}:[0-9]{2}"))out.add(t);}
+        if(v instanceof ViewGroup){ViewGroup g=(ViewGroup)v;for(int i=0;i<g.getChildCount();i++)collectHeader(g.getChildAt(i),out);}
+    }
+    private void updateHeader(){
+        if(entry==null)return;
+        if(header==null){View top=root.findViewById(0x7f0a0377);if(top==null||top==root)return;List<TextView> candidates=new ArrayList<>();collectHeader(top,candidates);if(candidates.size()!=1)return;header=candidates.get(0);originalHeader=header.getText();headerLines=header.getMaxLines();headerEllipsize=header.getEllipsize();}
+        if(appliedHeader!=null&&!appliedHeader.contentEquals(header.getText()))originalHeader=header.getText();
+        String name=result==null?entry.title:result.optString("title",entry.title);if(name==null||name.trim().isEmpty())return;
+        header.setMaxLines(1);header.setEllipsize(android.text.TextUtils.TruncateAt.END);header.setText(name);appliedHeader=name;
+    }
     private void apply(){
         if(tabs==null||summary==null)return;
+        updateHeader();
         bar.setVisibility(View.INVISIBLE);
         list.setVisibility(raw?View.VISIBLE:View.INVISIBLE);
         summary.setVisibility(raw?View.INVISIBLE:View.VISIBLE);
@@ -122,6 +139,8 @@ final class NativeRecordTabs {
     void reset(){
         if(tabs!=null){root.removeView(tabs);bar.setVisibility(barVisibility);}
         if(summary!=null){root.removeView(summary);list.setVisibility(listVisibility);}
+        if(header!=null){if(appliedHeader!=null&&appliedHeader.contentEquals(header.getText()))header.setText(originalHeader);if(headerLines>=0)header.setMaxLines(headerLines);header.setEllipsize(headerEllipsize);}
+        header=null;appliedHeader=null;
         tabs=null;summary=null;summaryText=null;summaryTab=null;rawTab=null;
         identity=null;entry=null;result=null;refreshAt=0;raw=false;
     }

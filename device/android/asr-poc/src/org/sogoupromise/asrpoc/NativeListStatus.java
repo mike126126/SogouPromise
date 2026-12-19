@@ -22,7 +22,7 @@ final class NativeListStatus {
     private static boolean visible,reading,dirty,cloudReading;
     private static int cloudCursor;
     private static long cloudLast;
-    private static Method getView,getContentTextView,getTitleTextView,sessionId,recognizePath,inTrash,sessionType;
+    private static Method getView,getContentTextView,getTitleTextView,getStorageIcon,sessionId,recognizePath,inTrash,sessionType;
     private static final Map<String,Cached> finished=new LinkedHashMap<String,Cached>(32,0.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,Cached> e){return size()>128;}
     };
@@ -52,6 +52,10 @@ final class NativeListStatus {
     private static final class Row{
         final WeakReference<View> view;
         final WeakReference<TextView> label,title;
+        final WeakReference<android.widget.ImageView> storageIcon;
+        final android.graphics.drawable.Drawable originalIcon;
+        final int originalIconVisibility;
+        android.graphics.drawable.Drawable appliedIcon;
         final String id,path;
         CharSequence original,originalTitle;
         final int originalLines,originalMaxHeight;
@@ -59,7 +63,8 @@ final class NativeListStatus {
         final boolean localPreview;
         String applied,appliedTitle;
         boolean cloudOverview;
-        Row(View v,TextView l,TextView t,String i,String p,boolean local){
+        Row(View v,TextView l,TextView t,android.widget.ImageView icon,String i,String p,boolean local){
+            storageIcon=new WeakReference<>(icon);originalIcon=icon==null?null:icon.getDrawable();originalIconVisibility=icon==null?View.GONE:icon.getVisibility();
             view=new WeakReference<>(v);label=new WeakReference<>(l);title=new WeakReference<>(t);
             id=i;path=p;original=l.getText();originalTitle=t.getText();localPreview=local;
             originalLines=l.getMaxLines();originalMaxHeight=l.getMaxHeight();originalEllipsize=l.getEllipsize();
@@ -77,6 +82,7 @@ final class NativeListStatus {
         }
         void restore(){
             restoreContent();restoreTitle();
+            android.widget.ImageView icon=storageIcon.get();if(icon!=null&&appliedIcon!=null&&icon.getDrawable()==appliedIcon){icon.setImageDrawable(originalIcon);icon.setVisibility(originalIconVisibility);}appliedIcon=null;
             TextView t=label.get();
             if(t!=null){if(originalLines>=0)t.setMaxLines(originalLines);else if(originalMaxHeight>=0)t.setMaxHeight(originalMaxHeight);t.setEllipsize(originalEllipsize);}
         }
@@ -96,7 +102,7 @@ final class NativeListStatus {
         Class<?> c4=Class.forName(a.getName()+"$onBindViewHolder$4",false,cl);
         Class<?> c5=Class.forName(a.getName()+"$onBindViewHolder$5",false,cl);
         Class<?> c6=Class.forName(a.getName()+"$onBindViewHolder$6",false,cl);
-        getView=h.getMethod("getView");getContentTextView=h.getMethod("getContentTextView");getTitleTextView=h.getMethod("getTitleTextView");
+        getView=h.getMethod("getView");getContentTextView=h.getMethod("getContentTextView");getTitleTextView=h.getMethod("getTitleTextView");getStorageIcon=h.getMethod("getIv_list_item_upordown");
         sessionId=s.getMethod("getSessionId");recognizePath=s.getMethod("getRecognizePath");
         inTrash=s.getMethod("getInTrash");sessionType=s.getMethod("getSessionType");
         Constructor<?> k4=c4.getDeclaredConstructor(a,s);
@@ -145,7 +151,9 @@ final class NativeListStatus {
                     TextView title=(TextView)getTitleTextView.invoke(b.holder);
                     if(title==null||title==target||!belongs(title,v))return;
                     boolean local=isUntrans(target,v.getResources().getString(UNTRANS));
-                    Row row=new Row(v,target,title,Long.toString(id),(String)raw,local);rows.put(v,row);
+                    android.widget.ImageView icon=(android.widget.ImageView)getStorageIcon.invoke(b.holder);
+                    if(icon!=null&&!belongs(icon,v))icon=null;
+                    Row row=new Row(v,target,title,icon,Long.toString(id),(String)raw,local);rows.put(v,row);
                     if(!v.isAttachedToWindow())v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
                         @Override public void onViewAttachedToWindow(View view){
                             view.removeOnAttachStateChangeListener(this);
@@ -283,13 +291,14 @@ final class NativeListStatus {
         cloudReading=true;cloudLast=SystemClock.elapsedRealtime();
         Context app=root.getContext().getApplicationContext();
         Thread worker=new Thread(()->{
-            Map<Row,JSONObject> results=new IdentityHashMap<>();
+            Map<Row,JSONObject> results=new IdentityHashMap<>(),storage=new IdentityHashMap<>();
             try{
                 Map<String,HistoryImport.Entry> entries=new HashMap<>();
                 for(HistoryImport.Entry e:HistoryImport.catalog(app))entries.put(e.id,e);
                 for(Row row:batch){
                     HistoryImport.Entry e=entries.get(row.id);
                     if(e==null||!new File(row.path).getCanonicalPath().equals(e.path))continue;
+                    try{storage.put(row,NativeCloudContent.request("library_status",e,null,0));}catch(Exception ignored){}
                     try{results.put(row,NativeCloudContent.request("list",e,null,0));}
                     catch(Exception ignored){}
                 }
@@ -300,6 +309,15 @@ final class NativeListStatus {
                     for(Row row:batch){
                         View v=row.view.get();TextView t=row.label.get(),title=row.title.get();
                         if(v==null||t==null||title==null||rows.get(v)!=row||!belongs(v,root)||!v.isShown())continue;
+                        JSONObject info=storage.get(row);
+                        android.widget.ImageView icon=row.storageIcon.get();
+                        if(icon!=null&&info!=null){
+                            String state=info.optString("cloud_state");int cloud="complete".equals(state)||"mp3_ready".equals(state)?1:"deleted".equals(state)?0:-1;
+                            // Reuse the original up/down indicator only. The independent OEM picture/tag icon is untouched.
+                            RecordStorageGlyph glyph=new RecordStorageGlyph(new File(row.path).isFile(),cloud);
+                            icon.setImageDrawable(glyph);icon.setVisibility(View.VISIBLE);row.appliedIcon=glyph;
+                            icon.setContentDescription("本地录音；"+(cloud==1?"云端已同步":cloud==0?"云端已删除":"云端状态待确认"));
+                        }else if(icon!=null&&row.appliedIcon!=null&&icon.getDrawable()==row.appliedIcon){icon.setImageDrawable(row.originalIcon);icon.setVisibility(row.originalIconVisibility);row.appliedIcon=null;}
                         JSONObject value=results.get(row);
                         if(value==null){
                             // Do not leave stale cloud title/overview after
