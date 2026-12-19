@@ -115,6 +115,7 @@ func TestOriginalNameLocalDualMigration(t *testing.T){
  })}
  mixed:=&dualStore{s:s,home:dual.home,backup:storageDestination{target:z,remote:cloud}}
  delivery:=&stageB{s:s,remote:mixed,tencent:&tencentASR{origin:"https://nas.example.invalid:51888"}}
+ if _,e=webKey(s,true);e!=nil{t.Fatal(e)}
  if _,e=s.db.Exec("UPDATE storage_roles SET active=? WHERE id=1",a);e!=nil{t.Fatal(e)}
  link,e:=delivery.asrDeliveryURL(ctx,id);if e!=nil||!strings.Contains(link,"private.example.invalid")||probes!=1{t.Fatal("verified standby not selected",e)}
  if _,e=s.db.Exec("UPDATE storage_copies SET verified=0 WHERE target=?",z);e!=nil{t.Fatal(e)}
