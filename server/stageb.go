@@ -266,6 +266,7 @@ func(b *stageB) discoverLocked()error{
  b.s.mu.Lock();defer b.s.mu.Unlock();return b.discover()
 }
 func(b *stageB) storageStep(ctx context.Context)(bool,error){
+ if ok,e:=b.recordingImageCleanup(ctx);ok||e!=nil{return ok,e}
  if e:=b.s.finishCloudDeletes();e!=nil{return false,e}
  if e:=b.discoverLocked();e!=nil{return false,e}
  if e:=b.evictVerified();e!=nil{return false,e}

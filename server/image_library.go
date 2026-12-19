@@ -26,8 +26,8 @@ func imageLibraryEntry(m imageDocumentManifest,state,processing,smart string)ima
 }
 func(s *store) imageLibraryList(limit,offset int)([]imageLibraryRow,int,error){
  var total int
- if e:=s.db.QueryRow("SELECT count(*) FROM image_documents WHERE state<>'deleted'").Scan(&total);e!=nil{return nil,0,e}
- rows,e:=s.db.Query(`SELECT d.manifest,d.state,COALESCE(j.state,'waiting_upload'),COALESCE(j.title,'') FROM image_documents d LEFT JOIN image_ai_jobs j USING(device_id,document_id) WHERE d.state<>'deleted' ORDER BY d.rowid DESC LIMIT ? OFFSET ?`,limit,offset)
+ if e:=s.db.QueryRow("SELECT count(*) FROM image_documents d WHERE state<>'deleted' AND NOT EXISTS(SELECT 1 FROM image_record_links l WHERE l.device_id=d.device_id AND l.document_id=d.document_id)").Scan(&total);e!=nil{return nil,0,e}
+ rows,e:=s.db.Query(`SELECT d.manifest,d.state,COALESCE(j.state,'waiting_upload'),COALESCE(j.title,'') FROM image_documents d LEFT JOIN image_ai_jobs j USING(device_id,document_id) WHERE d.state<>'deleted' AND NOT EXISTS(SELECT 1 FROM image_record_links l WHERE l.device_id=d.device_id AND l.document_id=d.document_id) ORDER BY d.rowid DESC LIMIT ? OFFSET ?`,limit,offset)
  if e!=nil{return nil,0,e};defer rows.Close()
  items:=[]imageLibraryRow{}
  for rows.Next(){
@@ -66,6 +66,7 @@ func(a *api) imageLibrary(w http.ResponseWriter,r *http.Request){
  if !validHex(dev,16)||!validHex(id,32){s.mu.Unlock();libraryFail(w,liberr(400,"invalid_identity","Invalid document identity."));return}
  m,key,state,e:=s.imageLoad(dev,id)
  if e!=nil{s.mu.Unlock();libraryFail(w,e);return}
+ if e=s.imageParentActive(dev,id);e!=nil{s.mu.Unlock();libraryFail(w,e);return}
  if state=="deleted"||(state=="deleting"&&action!="detail"){s.mu.Unlock();libraryFail(w,liberr(410,"document_deleted","Document deleted."));return}
  switch action{
  case "detail":
@@ -89,7 +90,8 @@ func(a *api) imageLibrary(w http.ResponseWriter,r *http.Request){
   var data []byte
   for _,t:=range targets{data,e=imageRead(r.Context(),t,imageOriginalPath(dev,page),page);if e==nil{break}}
   if e!=nil||len(data)==0{libraryFail(w,liberr(503,"image_storage_unavailable","Original image could not be verified."));return}
-  s.mu.Lock();ok:=a.adminOK(r,false);s.mu.Unlock()
+  s.mu.Lock();ok:=a.adminOK(r,false);parentErr:=s.imageParentActive(dev,id);s.mu.Unlock()
+  if parentErr!=nil{libraryFail(w,parentErr);return}
   if !ok{libraryFail(w,liberr(401,"admin_required","Login required."));return}
   w.Header().Set("Content-Type","image/jpeg")
   w.Header().Set("Content-Length",strconv.Itoa(len(data)))

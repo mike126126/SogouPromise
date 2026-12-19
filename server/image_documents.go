@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS image_document_pages (
  UNIQUE(device_id,page_id), UNIQUE(device_id,relative_path),
  FOREIGN KEY(device_id,document_id) REFERENCES image_documents(device_id,document_id)
 );
+CREATE TABLE IF NOT EXISTS image_record_links (
+ device_id TEXT NOT NULL, document_id TEXT NOT NULL, record_id TEXT NOT NULL,
+ PRIMARY KEY(device_id,document_id), UNIQUE(device_id,record_id),
+ FOREIGN KEY(device_id,document_id) REFERENCES image_documents(device_id,document_id),
+ FOREIGN KEY(device_id,record_id) REFERENCES record_library(device_id,record_id)
+);
 `
 const imagePageLimit int64=32<<20
 const imageDocLimit int64=128<<20
@@ -54,6 +60,8 @@ type imageDocumentManifest struct {
  Title string `json:"title"`
  Extract bool `json:"extract"`
  Pages []imageDocumentPage `json:"pages"`
+ Record string `json:"record_id,omitempty"`
+ NativeMarks []int64 `json:"native_marks,omitempty"`
 }
 type imageDocumentStatus struct{
  Document string `json:"document_id"`
@@ -71,10 +79,11 @@ func imageDocPathValid(rel string)bool{
 func (m imageDocumentManifest) valid()bool{
  if !validHex(m.Device,16)||!validHex(m.Document,32)||!m.Extract||len(m.Pages)<1||len(m.Pages)>100||
   strings.TrimSpace(m.Title)==""||!utf8.ValidString(m.Title)||len(m.Title)>512||strings.IndexFunc(m.Title,unicode.IsControl)>=0{return false}
+ if m.Record==""{if len(m.NativeMarks)!=0{return false}}else{if !validHex(m.Record,32)||len(m.NativeMarks)!=len(m.Pages){return false};for _,mark:=range m.NativeMarks{if mark<0{return false}}}
  ids,paths:=map[string]bool{},map[string]bool{}
  var total int64
  for i,p:=range m.Pages{
-  if p.Ordinal!=i||!validHex(p.ID,32)||!validHex(p.SHA,32)||!imageDocPathValid(p.Relative)||p.Size<4||p.Size>imagePageLimit||ids[p.ID]||paths[p.Relative]{return false}
+  if p.Ordinal!=i||!validHex(p.ID,32)||!validHex(p.SHA,32)||!imageManifestPathValid(p.Relative,m.Record!="")||p.Size<4||p.Size>imagePageLimit||ids[p.ID]||paths[p.Relative]{return false}
   ids[p.ID]=true;paths[p.Relative]=true;total+=p.Size
   if total>imageDocLimit{return false}
  }
@@ -139,6 +148,7 @@ func imageRemove(ctx context.Context,target imageTarget,rel string,p imageDocume
 }
 func (s *store) imageStatus(dev,id string,detail bool)(imageDocumentStatus,error){
  out:=imageDocumentStatus{Document:id,Stored:[]int{}}
+ if e:=s.imageParentActive(dev,id);e!=nil{return out,e}
  if e:=s.db.QueryRow("SELECT state FROM image_documents WHERE device_id=? AND document_id=?",dev,id).Scan(&out.State);e!=nil{return out,e}
  rows,e:=s.db.Query("SELECT ordinal FROM image_document_pages WHERE device_id=? AND document_id=? AND stored=1 ORDER BY ordinal",dev,id)
  if e!=nil{return out,e};defer rows.Close()
@@ -147,6 +157,7 @@ func (s *store) imageStatus(dev,id string,detail bool)(imageDocumentStatus,error
  out.imageResultView,e=s.imageResult(dev,id,out.State,detail);return out,e
 }
 func (s *store) imageRegister(m imageDocumentManifest,targets string)error{
+ if m.Record!=""{if e:=s.activeRecord(m.Device,m.Record);e!=nil{return e}}
  raw,e:=json.Marshal(m);if e!=nil{return e}
  var previous,oldTargets,state string
  e=s.db.QueryRow("SELECT manifest,targets,state FROM image_documents WHERE device_id=? AND document_id=?",m.Device,m.Document).Scan(&previous,&oldTargets,&state)
@@ -159,6 +170,7 @@ func (s *store) imageRegister(m imageDocumentManifest,targets string)error{
  if e=s.dbWriteBudget();e!=nil{return e}
  tx,e:=s.db.Begin();if e!=nil{return e};defer tx.Rollback()
  if _,e=tx.Exec("INSERT INTO image_documents VALUES(?,?,?,?,'pending')",m.Device,m.Document,string(raw),targets);e!=nil{return e}
+ if m.Record!=""{if _,e=tx.Exec("INSERT INTO image_record_links VALUES(?,?,?)",m.Device,m.Document,m.Record);e!=nil{return liberr(409,"record_image_conflict","Recording already has a different image group.")}}
  for _,p:=range m.Pages{
   var n int
   if e=tx.QueryRow("SELECT count(*) FROM image_document_pages WHERE device_id=? AND (page_id=? OR relative_path=?)",m.Device,p.ID,p.Relative).Scan(&n);e!=nil{return e}
@@ -196,6 +208,7 @@ func (s *store) imageUpload(ctx context.Context,r *http.Request,w http.ResponseW
  for _,t:=range targets{if e=imagePersist(ctx,t,rel,p,temp);e!=nil{return liberr(503,"image_storage_unavailable","Image storage not verified; retry. ") }}
  s.mu.Lock();defer s.mu.Unlock()
  if !s.deviceOK(r,m.Device){return liberr(401,"device_required","Device token invalid or revoked.")}
+ if e=s.imageParentActive(m.Device,m.Document);e!=nil{return e}
  tx,e:=s.db.Begin();if e!=nil{return e};defer tx.Rollback()
  if _,e=tx.Exec("UPDATE image_document_pages SET stored=1 WHERE device_id=? AND document_id=? AND ordinal=?",m.Device,m.Document,p.Ordinal);e!=nil{return e}
  if _,e=tx.Exec("UPDATE image_documents SET state='stored' WHERE device_id=? AND document_id=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM image_document_pages WHERE device_id=? AND document_id=? AND stored=0)",m.Device,m.Document,m.Device,m.Document);e!=nil{return e}
@@ -238,6 +251,7 @@ func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
   if errors.Is(e,sql.ErrNoRows){e=liberr(404,"document_not_found","Document not found.")}
   if e!=nil{libraryFail(w,e);return};writeJSON(w,out);return
  }
+ if action!="register"{if e:=s.imageParentActive(dev,id);e!=nil{s.mu.Unlock();libraryFail(w,e);return}}
  if action=="retry"{
   if s.phaseB==nil||s.phaseB.documentAI()==nil{s.mu.Unlock();libraryFail(w,liberr(409,"image_ai_not_configured","Configure a vision model first."));return}
   result,e:=s.db.Exec("UPDATE image_ai_jobs SET state='queued',attempts=0,next_at=0,error='' WHERE device_id=? AND document_id=? AND state='blocked' AND EXISTS(SELECT 1 FROM image_documents WHERE device_id=? AND document_id=? AND state='stored')",dev,id,dev,id)
@@ -254,6 +268,7 @@ func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
  }else{
   m,old,state,err:=s.imageLoad(dev,id)
   if err!=nil{s.mu.Unlock();libraryFail(w,err);return}
+  if m.Record!=""&&action=="delete"{s.mu.Unlock();libraryFail(w,liberr(409,"delete_record_instead","Delete the parent recording to remove its images."));return}
   if key!=old{s.mu.Unlock();libraryFail(w,liberr(409,"image_storage_changed","Original image storage must be restored before modifying this document."));return}
   if action=="page"{
    s.mu.Unlock()

@@ -139,7 +139,7 @@ func(b *stageB) imageStepWith(ctx context.Context,ai imageAI)(bool,error){
  if e:=s.db.QueryRow("SELECT count(*) FROM ai_pause").Scan(&paused);e!=nil||paused!=0{s.mu.Unlock();return false,e}
  var dev,id string;var attempts int
  e:=s.db.QueryRow(`SELECT j.device_id,j.document_id,j.attempts FROM image_ai_jobs j JOIN image_documents d USING(device_id,document_id)
- WHERE d.state='stored' AND j.state IN ('queued','retry') AND j.next_at<=?
+ WHERE d.state='stored' AND j.state IN ('queued','retry') AND j.next_at<=? AND NOT EXISTS(SELECT 1 FROM image_record_links i JOIN record_library l ON l.device_id=i.device_id AND l.record_id=i.record_id WHERE i.device_id=d.device_id AND i.document_id=d.document_id AND l.cloud_deleted<>0)
  ORDER BY j.next_at,j.device_id,j.document_id LIMIT 1`,time.Now().Unix()).Scan(&dev,&id,&attempts)
  if errors.Is(e,sql.ErrNoRows){s.mu.Unlock();return false,nil};if e!=nil{s.mu.Unlock();return false,e}
  m,key,state,e:=s.imageLoad(dev,id);if e!=nil||state!="stored"{s.mu.Unlock();return false,e}
@@ -177,6 +177,7 @@ func(b *stageB) imageStepWith(ctx context.Context,ai imageAI)(bool,error){
  var current string
  if err:=s.db.QueryRow("SELECT state FROM image_documents WHERE device_id=? AND document_id=?",dev,id).Scan(&current);err!=nil{return false,err}
  if current!="stored"{return true,nil} // Never resurrect a deleted document.
+ if e:=s.imageParentActive(dev,id);e!=nil{return true,nil}
  if e!=nil{
   attempts++;state,next,msg:="retry",retryAt(attempts),"image_processing_failed"
   var pe *providerError
