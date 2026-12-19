@@ -85,10 +85,14 @@ func TestOriginalNameLocalDualMigration(t *testing.T){
  if e=tx.Commit();e!=nil{t.Fatal(e)}
  if got,e:=home.naming.relative(id,true);e!=nil||got!=wrongRel{t.Fatal("old path no longer readable",got,e)}
  check(home);check(backup)
+ // A promoted backup must be migrated first, regardless of configured order.
+ if _,e=s.db.Exec("UPDATE storage_roles SET active=? WHERE id=1",z);e!=nil{t.Fatal(e)}
  if ok,e:=b.originalNameStep(ctx);!ok||e!=nil{t.Fatal(ok,e)}
- if got,e:=home.naming.relative(id,true);e!=nil||got!=rel{t.Fatal("home not corrected",got,e)}
+ if got,e:=backup.naming.relative(id,true);e!=nil||got!=rel{t.Fatal("active destination not corrected first",got,e)}
+ if got,e:=home.naming.relative(id,true);e!=nil||got!=wrongRel{t.Fatal("standby migrated before active",got,e)}
  check(home);check(backup)
  if ok,e:=b.originalNameStep(ctx);!ok||e!=nil{t.Fatal(ok,e)}
+ if got,e:=home.naming.relative(id,true);e!=nil||got!=rel{t.Fatal("standby not corrected",got,e)}
  for _,d:=range []*localAudioStore{home,backup}{
   check(d)
   if _,e=os.Stat(filepath.Join(d.path(),filepath.FromSlash(wrongRel)));!os.IsNotExist(e){t.Fatal("wrong date file not retired",e)}

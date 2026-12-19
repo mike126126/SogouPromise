@@ -168,7 +168,13 @@ func(b *stageB) originalNameStep(ctx context.Context)(bool,error){
  if b.remote==nil{return false,nil}
  targets:=[]remoteBackend{b.remote}
  var dual *dualStore
- if d,ok:=b.remote.(*dualStore);ok{dual=d;d.copyMu.Lock();defer d.copyMu.Unlock();targets=[]remoteBackend{d.home.remote,d.backup.remote}}
+ if d,ok:=b.remote.(*dualStore);ok{
+  dual=d;d.copyMu.Lock();defer d.copyMu.Unlock()
+  // The configured home may no longer be the active destination after a
+  // manual switch or failover. Finish the active layout before the standby.
+  active,standby,_,e:=d.roles();if e!=nil{return false,e}
+  targets=[]remoteBackend{active.remote,standby.remote}
+ }
  for _,backend:=range targets{
   n:=originalNamingFor(backend);if n==nil{continue}
   id:=uploadIdentity{Protocol:1}
