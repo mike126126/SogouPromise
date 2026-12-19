@@ -47,6 +47,25 @@ final class NativeRecordingImages {
             return user;
         }
     }
+    static List<File> localOriginals(Context c,HistoryImport.Entry e)throws Exception{
+        Object gd=groupDao,pd=infoDao;
+        if(gd==null||pd==null)throw new IOException("Native attachment DAO unavailable");
+        File wav=new File(e.path).getCanonicalFile();
+        if(!wav.isFile()||wav.length()!=e.size||wav.lastModified()!=e.mtime||!wav.getName().endsWith("_interview.wav"))throw new IOException("Recording changed");
+        ArrayList<File> files=new ArrayList<>();files.add(wav);
+        File mp3=new File(wav.getParentFile(),wav.getName().replace("_interview.wav","_interview_denoise.mp3")).getCanonicalFile();
+        if(!mp3.getParentFile().equals(wav.getParentFile()))throw new IOException("Companion path changed");
+        files.add(mp3);
+        Object group=findGroup.invoke(gd,owner(c,e),Long.parseLong(e.id));
+        if(group!=null){
+            Object rows=findPages.invoke(pd,(String)groupId.invoke(group));
+            if(!(rows instanceof List))throw new IOException("Native image list missing");
+            NativeImageManifest manifest=NativeImageManifest.read(group,(List<?>)rows,Long.parseLong(e.id),()->{if(!new OemRecordingState().read().idle())throw new IOException("Recording priority");});
+            File root=android.os.Environment.getExternalStorageDirectory().getCanonicalFile();
+            for(NativeImageManifest.Page p:manifest.pages)files.add(new File(root,p.relativePath).getCanonicalFile());
+        }
+        return files;
+    }
     private static File receipt(Context c,HistoryImport.Entry e)throws Exception{
         File dir=new File(AutoDispatch.privateDir(c),"record-images-v1");
         if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("Image receipt directory unavailable");

@@ -38,6 +38,20 @@ final class NativeDetailUi {
         Method created=f.getDeclaredMethod("onViewCreated",View.class,Bundle.class);
         Method refresh=f.getDeclaredMethod("refreshView"),show=f.getDeclaredMethod("showTransView");
         Method destroyed=f.getDeclaredMethod("onDestroyView");
+        Method deletion=f.getDeclaredMethod("showDeleteDialog");deletion.setAccessible(true);
+        XposedBridge.hookMethod(deletion,new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p){
+                Controller c=active.get(p.thisObject);if(c==null||c.nativeDeleteBypass)return;
+                try{Key k=c.current();if(k==null||!c.live())return;
+                    p.setResult(null);
+                    NativeRecordDeletion.show(c.a,new NativeRecordDeletion.Target(){
+                        @Override public HistoryImport.Entry resolve()throws Exception{for(HistoryImport.Entry e:HistoryImport.catalog(c.a.getApplicationContext()))if(k.matches(e))return e;return null;}
+                        @Override public boolean live(){try{return c.live()&&k.same(c.current());}catch(Exception e){return false;}}
+                        @Override public void nativeConfirmation()throws Exception{c.nativeDeleteBypass=true;try{deletion.invoke(c.fragment);}finally{c.nativeDeleteBypass=false;}}
+                    });
+                }catch(Throwable ignored){}
+            }
+        });
         XposedBridge.hookMethod(created,new XC_MethodHook(){
             @Override protected void afterHookedMethod(MethodHookParam p){
                 try{
@@ -84,7 +98,7 @@ final class NativeDetailUi {
         final NativeSummaryPicker summaryPicker;
         final NativeRecordTabs recordTabs;
         boolean closed,reading,owned,preparing;long submittedAt;Key key;State state;
-        boolean projecting;
+        boolean projecting,nativeDeleteBypass;
         final Runnable tick=this::poll;
         Controller(Activity a,ViewGroup r,Object f,Submit s)throws Exception{
             this.a=a;root=r;fragment=f;submit=s;

@@ -38,7 +38,7 @@ func(r contentRequest)valid()bool{
  if !validHex(r.Record,32)||r.Expected<0{return false}
  switch r.Op{
  case "list","detail":return r.Expected==0&&(r.Template==""||contentTemplateValid(r.Template))
- case "library_status","delete_cloud":return r.Expected==0&&r.Template==""
+ case "library_status","delete_cloud","report_absent":return r.Expected==0&&r.Template==""
  case "select":return r.Expected==0&&contentTemplateValid(r.Template)
  case "regenerate":return contentTemplateValid(r.Template)
  }
@@ -49,7 +49,7 @@ func(r contentRequest)valid()bool{
 // is supplied by the OEM process, and redirects are refused.
 func(t *syncTransport)content(ctx context.Context,in contentRequest)(json.RawMessage,error){
  if !in.valid(){return nil,errors.New("invalid content request")}
- if in.Op=="library_status"||in.Op=="delete_cloud"{return t.recordLibrary(ctx,in)}
+ if in.Op=="library_status"||in.Op=="delete_cloud"||in.Op=="report_absent"{return t.recordLibrary(ctx,in)}
  q:=url.Values{"device_id":{t.binding.Device}}
  if in.Record!=""{q.Set("record_id",in.Record)}
  if in.Template!=""{q.Set("template",in.Template)}

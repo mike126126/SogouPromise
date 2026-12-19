@@ -22,7 +22,7 @@ final class NativeListStatus {
     private static boolean visible,reading,dirty,cloudReading;
     private static int cloudCursor;
     private static long cloudLast;
-    private static Method getView,getContentTextView,getTitleTextView,getStorageIcon,sessionId,recognizePath,inTrash,sessionType;
+    private static Method getView,getContentTextView,getTitleTextView,getStorageIcon,getBtnDelete,sessionId,recognizePath,inTrash,sessionType;
     private static final Map<String,Cached> finished=new LinkedHashMap<String,Cached>(32,0.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,Cached> e){return size()>128;}
     };
@@ -46,6 +46,7 @@ final class NativeListStatus {
     }
     private static final class Binding{
         final Object adapter,holder;Object session;boolean conflict;
+        View.OnClickListener deleteListener;
         Binding(Object a,Object h){adapter=a;holder=h;}
         void accept(Object s){if(session!=null&&session!=s)conflict=true;else session=s;}
     }
@@ -102,7 +103,7 @@ final class NativeListStatus {
         Class<?> c4=Class.forName(a.getName()+"$onBindViewHolder$4",false,cl);
         Class<?> c5=Class.forName(a.getName()+"$onBindViewHolder$5",false,cl);
         Class<?> c6=Class.forName(a.getName()+"$onBindViewHolder$6",false,cl);
-        getView=h.getMethod("getView");getContentTextView=h.getMethod("getContentTextView");getTitleTextView=h.getMethod("getTitleTextView");getStorageIcon=h.getMethod("getIv_list_item_upordown");
+        getView=h.getMethod("getView");getContentTextView=h.getMethod("getContentTextView");getTitleTextView=h.getMethod("getTitleTextView");getStorageIcon=h.getMethod("getIv_list_item_upordown");getBtnDelete=h.getMethod("getBtnDelete");
         sessionId=s.getMethod("getSessionId");recognizePath=s.getMethod("getRecognizePath");
         inTrash=s.getMethod("getInTrash");sessionType=s.getMethod("getSessionType");
         Constructor<?> k4=c4.getDeclaredConstructor(a,s);
@@ -111,6 +112,12 @@ final class NativeListStatus {
         Method bind=a.getDeclaredMethod("onBindViewHolder",vh,int.class);
         Method created=f.getDeclaredMethod("onViewCreated",View.class,Bundle.class);
         Method resume=f.getDeclaredMethod("onResume"),pause=f.getDeclaredMethod("onPause"),destroy=f.getDeclaredMethod("onDestroyView");
+        XposedBridge.hookMethod(View.class.getMethod("setOnClickListener",View.OnClickListener.class),new XC_MethodHook(){
+            @Override protected void beforeHookedMethod(MethodHookParam p){
+                Binding b=binding.get();if(b==null)return;
+                try{if(getBtnDelete.invoke(b.holder)==p.thisObject&&p.args[0] instanceof View.OnClickListener)b.deleteListener=(View.OnClickListener)p.args[0];}catch(Exception ignored){}
+            }
+        });
         // The actual Session passed to the OEM row's click listeners is authoritative.
         // No memo-offset arithmetic or title-based matching.
         XposedBridge.hookMethod(k4,new XC_MethodHook(){
@@ -154,6 +161,16 @@ final class NativeListStatus {
                     android.widget.ImageView icon=(android.widget.ImageView)getStorageIcon.invoke(b.holder);
                     if(icon!=null&&!belongs(icon,v))icon=null;
                     Row row=new Row(v,target,title,icon,Long.toString(id),(String)raw,local);rows.put(v,row);
+                    View delete=(View)getBtnDelete.invoke(b.holder);View.OnClickListener original=b.deleteListener;
+                    if(delete!=null&&original!=null&&belongs(delete,v))delete.setOnClickListener(w->{
+                        android.app.Activity a=NativeRecordDeletion.activity(v.getContext());
+                        if(a==null||rows.get(v)!=row){return;}
+                        NativeRecordDeletion.show(a,new NativeRecordDeletion.Target(){
+                            @Override public HistoryImport.Entry resolve()throws Exception{for(HistoryImport.Entry e:HistoryImport.catalog(a.getApplicationContext()))if(e.id.equals(row.id)&&e.path.equals(new File(row.path).getCanonicalPath()))return e;return null;}
+                            @Override public boolean live(){return rows.get(v)==row&&v.isAttachedToWindow()&&v.isShown();}
+                            @Override public void nativeConfirmation(){original.onClick(delete);}
+                        });
+                    });
                     if(!v.isAttachedToWindow())v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
                         @Override public void onViewAttachedToWindow(View view){
                             view.removeOnAttachStateChangeListener(this);

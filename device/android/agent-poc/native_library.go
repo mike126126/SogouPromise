@@ -12,7 +12,7 @@ type nativeLibraryStatus struct{
  Pending bool `json:"cleanup_pending"`
 }
 func(t *syncTransport) recordLibrary(ctx context.Context,in contentRequest)(json.RawMessage,error){
- if !in.valid()||(in.Op!="library_status"&&in.Op!="delete_cloud"){return nil,errors.New("invalid library request")}
+ if !in.valid()||(in.Op!="library_status"&&in.Op!="delete_cloud"&&in.Op!="report_absent"){return nil,errors.New("invalid library request")}
  q:=url.Values{"device_id":{t.binding.Device},"record_id":{in.Record}}
  read:=func()(nativeLibraryStatus,error){
   var out nativeLibraryStatus
@@ -27,6 +27,14 @@ func(t *syncTransport) recordLibrary(ctx context.Context,in contentRequest)(json
   return out,nil
  }
  v,e:=read();if e!=nil{return nil,e}
+ if in.Op=="report_absent"&&v.Local!="absent"{
+  raw,e:=json.Marshal(map[string]any{"device_id":t.binding.Device,"record_id":in.Record,"expected_revision":v.Revision,"local_state":"absent","explicit_delete":false});if e!=nil{return nil,e}
+  req,e:=http.NewRequestWithContext(ctx,"POST",t.binding.Origin+"/v3/device/library/report",bytes.NewReader(raw));if e!=nil{return nil,e}
+  req.Header.Set("Authorization","Bearer "+t.binding.Token);req.Header.Set("Content-Type","application/json")
+  res,e:=t.client.Do(req);if e!=nil{return nil,e};_ =res.Body.Close()
+  if res.StatusCode!=200{return nil,fmt.Errorf("local state report HTTP %d",res.StatusCode)}
+  v,e=read();if e!=nil{return nil,e};if v.Local!="absent"{return nil,errors.New("local absence not confirmed")}
+ }
  if in.Op=="delete_cloud"&&(v.Deleted==0||v.Pending){
   if v.Deleted==0{
    id,e:=randomHex(16);if e!=nil{return nil,e}
