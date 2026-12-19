@@ -1,4 +1,4 @@
-name: Linux server 0.15.9 candidate
+name: Linux server 0.16.0-image-preview candidate
 on:
   push:
     branches: [develop/fnos]
@@ -33,16 +33,16 @@ jobs:
           GOFLAGS: -mod=readonly
         run: |
           mkdir -p dist
-          (cd server && GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/SogouPromise-0.15.9-linux-amd64 .)
-          (cd server && GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/SogouPromise-0.15.9-linux-arm64 .)
-          test "$(dist/SogouPromise-0.15.9-linux-amd64 --schema-version)" = 15
+          (cd server && GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/SogouPromise-0.16.0-image-preview-linux-amd64 .)
+          (cd server && GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/SogouPromise-0.16.0-image-preview-linux-arm64 .)
+          test "$(dist/SogouPromise-0.16.0-image-preview-linux-amd64 --schema-version)" = 16
           cp deploy/manage.py dist/manage.py
           cp scripts/original-file-inventory.py dist/original-file-inventory.py
           cp docs/server-prelaunch-0.15.7.md dist/README.md
           (cd dist && sha256sum SogouPromise-* manage.py original-file-inventory.py README.md > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-0.15.9-Linux-Candidate
+          name: SogouPromise-0.16.0-image-preview-Linux-Candidate
           path: dist/
           if-no-files-found: error
           retention-days: 30
