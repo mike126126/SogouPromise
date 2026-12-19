@@ -28,6 +28,7 @@ type syncProgress struct{
  Error string `json:"error,omitempty"`
  Receipt string `json:"receipt,omitempty"`
  NextAttempt int64 `json:"next_attempt,omitempty"`
+ Binding string `json:"binding_fingerprint,omitempty"`
 }
 type syncStart struct{
  Record string `json:"record_id"`
@@ -106,7 +107,7 @@ func(r *syncRunner) autoCommand(req request,uid uint32)(syncProgress,error){
  case "sync_auto_status","sync_auto_enable","sync_auto_disable":
   p:=syncProgress{Schema:1,Phase:"disabled"};if r.auto.enabled(){p.Phase="enabled"};return p,nil
  case "sync_auto_record":
-  p,e:=r.auto.status(req.ID);if e==nil&&r.active&&r.activeRecord==req.ID{p.Phase="uploading"};return p,e
+  p,e:=r.auto.status(req.ID);if e==nil&&r.active&&r.activeRecord==req.ID{p.Phase="uploading"};if e==nil&&p.Phase=="done"{m,err:=r.auto.ready(req.ID);if err!=nil{return p,err};p.Binding=m.Binding};return p,e
  default:return syncProgress{},errors.New("unsupported auto sync operation")
  }
 }

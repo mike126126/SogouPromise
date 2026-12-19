@@ -33,13 +33,14 @@ final class NativeImageTransport {
         return r;
     }
     static JSONObject extract(NativeImageManifest m,AutoDispatch.Guard guard)throws Exception{
-        return transfer(m,null,guard);
+        return transfer(m,null,null,guard);
     }
-    static JSONObject recording(NativeImageManifest m,HistoryImport.Entry entry,AutoDispatch.Guard guard)throws Exception{
+    static JSONObject recording(NativeImageManifest m,HistoryImport.Entry entry,String binding,AutoDispatch.Guard guard)throws Exception{
         if(entry==null||m.sessionId!=Long.parseLong(entry.id))throw new IOException("Recording ownership mismatch");
-        return transfer(m,CloudSpool.recordId(entry),guard);
+        if(binding==null||!binding.matches("[a-f0-9]{64}"))throw new IOException("Verified parent binding required");
+        return transfer(m,CloudSpool.recordId(entry),binding,guard);
     }
-    private static JSONObject transfer(NativeImageManifest m,String record,AutoDispatch.Guard guard)throws Exception{
+    private static JSONObject transfer(NativeImageManifest m,String record,String expectedBinding,AutoDispatch.Guard guard)throws Exception{
         if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Image extraction on main thread");
         String id=documentId(m.groupId);boolean recording=record!=null;
         JSONArray marks=new JSONArray();
@@ -50,7 +51,7 @@ final class NativeImageTransport {
             total+=p.size;if(total>128L*1024*1024)throw new IOException("Document exceeds upload limit");
             pages.put(page(p));
         }
-        JSONObject register=request("register",id,null).put("title",m.title).put("pages",pages);
+        JSONObject register=request("register",id,expectedBinding).put("title",m.title).put("pages",pages);
         if(recording)register.put("record_id",record).put("native_marks",marks);
         JSONObject reply=call(register,null,guard);
         String binding=reply.getString("binding");

@@ -72,24 +72,32 @@ final class NativeRecordingImages {
         return new File(dir,CloudSpool.recordId(e)+".json");
     }
     static boolean reconcile(Context c,AutoDispatch.Guard guard)throws Exception{
+        if(!CloudSpool.enabled())return false;
         Object gd=groupDao,pd=infoDao;
         if(gd==null||pd==null)return false;
         boolean pending=false;
         for(HistoryImport.Entry e:CloudSpool.autoEntries(c)){
             guard.check();
-            if(!"done".equals(CloudSpool.autoStatus(e).optString("phase")))continue;
+            JSONObject status=CloudSpool.autoStatus(e);
+            String phase=status.optString("phase");
+            if(!"done".equals(phase)){
+                if("armed".equals(phase)||"uploading".equals(phase)||("retry".equals(phase)&&status.optInt("attempts")<12))pending=true;
+                continue;
+            }
+            String binding=status.optString("binding_fingerprint");
+            if(!binding.matches("[a-f0-9]{64}")){pending=true;continue;}
             File f=receipt(c,e);
             JSONObject prior=HistoryImport.readJson(f);
-            if(prior!=null&&CloudSpool.recordId(e).equals(prior.optString("record_id")))continue;
+            if(prior!=null&&CloudSpool.recordId(e).equals(prior.optString("record_id"))&&binding.equals(prior.optString("binding")))continue;
             try{
                 Object group=findGroup.invoke(gd,owner(c,e),Long.parseLong(e.id));
                 if(group==null)continue;
                 Object rows=findPages.invoke(pd,(String)groupId.invoke(group));
                 if(!(rows instanceof List)||((List<?>)rows).isEmpty())continue;
                 NativeImageManifest manifest=NativeImageManifest.read(group,(List<?>)rows,Long.parseLong(e.id),guard);
-                JSONObject result=NativeImageTransport.recording(manifest,e,guard);
+                JSONObject result=NativeImageTransport.recording(manifest,e,binding,guard);
                 if(!"stored".equals(result.optString("state")))return true;
-                JSONObject proof=new JSONObject().put("record_id",CloudSpool.recordId(e)).put("document_id",result.getString("document_id"));
+                JSONObject proof=new JSONObject().put("record_id",CloudSpool.recordId(e)).put("document_id",result.getString("document_id")).put("binding",binding);
                 AtomicFile file=new AtomicFile(f);FileOutputStream out=file.startWrite();
                 try{out.write(proof.toString().getBytes("UTF-8"));out.getFD().sync();file.finishWrite(out);}
                 catch(Exception ex){file.failWrite(out);throw ex;}

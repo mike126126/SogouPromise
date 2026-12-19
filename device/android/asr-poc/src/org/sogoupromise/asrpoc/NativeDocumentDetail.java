@@ -134,6 +134,7 @@ final class NativeDocumentDetail {
         long nextRefresh;
         Snapshot bound;
         TextView label,title,body,summaryTab,rawTab;
+        CharSequence originalTitle;
         View button;
         LinearLayout content;
         volatile JSONObject result;
@@ -161,7 +162,7 @@ final class NativeDocumentDetail {
                     if(found==null){schedule();return;}
                     View target=clickable(found,root);
                     if(target==null){schedule();return;}
-                    bound=s;label=found;title=heading;button=target;
+                    bound=s;label=found;title=heading;originalTitle=title==null?null:title.getText().toString();button=target;
                     button.setOnClickListener(v->extract());
                     android.util.Log.i("SogouASRProbe","Native document extraction bound: "+owner.getClass().getName());
                 }
@@ -181,7 +182,7 @@ final class NativeDocumentDetail {
                 @Override public String id(){return s.id;}
                 @Override public boolean live(){return same(s);}
                 @Override public NativeImageManifest manifest(AutoDispatch.Guard guard)throws Exception{return NativeImageManifest.read(s.group,s.pages,null,guard);}
-                @Override public void changed(boolean local){if(local){close();return;}result=null;if(content!=null)content.setVisibility(View.GONE);if(label!=null)label.setText("提取文本");nextRefresh=0;schedule();}
+                @Override public void changed(boolean local){if(local){close();return;}clearResult();nextRefresh=0;schedule();}
             });
         }
         void extract(){
@@ -216,18 +217,23 @@ final class NativeDocumentDetail {
                 MAIN.post(()->{
                     working=false;if(!same(s))return;
                     if(out!=null){result=out;renderResult();}
-                    else if(extract){label.setText("提取文本");if(failed)toast("图片处理未完成，请检查网络或录音状态");}
+                    else if(extract){clearResult();if(failed)toast("图片处理未完成，请检查网络或录音状态");}
                     nextRefresh=SystemClock.elapsedRealtime()+5000;schedule();
                 });
             },"SogouNativeDoc");
             thread.setPriority(Thread.MIN_PRIORITY);thread.start();
+        }
+        void clearResult(){
+            result=null;if(content!=null)content.setVisibility(View.GONE);if(body!=null)body.setText("");
+            if(title!=null&&originalTitle!=null)title.setText(originalTitle);
+            if(label!=null)label.setText("提取文本");
         }
         void renderResult(){
             if(result==null||label==null)return;
             String status=result.optString("processing"),state=result.optString("state");
             boolean done="done".equals(status);
             if("deleted".equals(state)||"deleting".equals(state)){
-                result=null;if(content!=null)content.setVisibility(View.GONE);label.setText("提取文本");return;
+                clearResult();return;
             }
             if(done){
                 label.setText("查看文本");
