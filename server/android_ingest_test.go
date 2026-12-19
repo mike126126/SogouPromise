@@ -8,6 +8,9 @@ import (
 )
 
 func TestAndroidLocalIngestNoPaidASR(t *testing.T){
+ for _,format:=range []string{"wav","mp3"}{t.Run(format,func(t *testing.T){testAndroidLocalIngestNoPaidASR(t,format)})}
+}
+func testAndroidLocalIngestNoPaidASR(t *testing.T,format string){
  dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  if e:=adminFromStdin(dir,testUser,false,strings.NewReader(testPass));e!=nil{t.Fatal(e)}
  s,e:=openStore(dir);if e!=nil{t.Fatal(e)}
@@ -17,7 +20,7 @@ func TestAndroidLocalIngestNoPaidASR(t *testing.T){
  token,otherToken:=p.pair(dev),p.pair(other)
  p.request("POST","/v2/device/identity",deviceIdentityRequest{dev,"E2"},token,false,nil,200)
  audio:=[]byte("test-only audio payload")
- id:=uploadIdentity{1,dev,rec,"wav",int64(len(audio)),hashHex(audio)}
+ id:=uploadIdentity{1,dev,rec,format,int64(len(audio)),hashHex(audio)}
  meta:=androidRecordRequest{liveMetadata{dev,rec,1,"2026-12-15 12:00:00"},"本地转写测试","local",id.Format,id.Bytes,id.SHA}
  p.request("POST","/v3/sync/record",meta.liveMetadata,token,false,nil,409)
  p.request("POST","/v3/android/record",meta,otherToken,false,nil,401)
