@@ -119,10 +119,6 @@ final class CloudSpool {
             if(!source.getName().toLowerCase(Locale.ROOT).endsWith(".wav"))continue;
             byte[] text=result.getString("transcript").getBytes("UTF-8");
             if(text.length>4*1024*1024)continue;
-            String hash=sha(source,guard);
-            if(!hash.equals(m.optString("source_sha256"))||source.length()!=e.size||source.lastModified()!=e.mtime)throw new IOException("Source differs from ASR input");
-            JSONObject offer=new JSONObject().put("id",e.id).put("fingerprint",HistoryImport.identity(e)).put("engine","local")
-                .put("size",e.size).put("sha256",hash).put("text_size",text.length).put("text_sha256",sha(text));
             // The WAV remains the ASR source and stable record identity. Only the
             // original OEM denoised companion becomes the uploaded asset.
             File chosen=RecordingAudio.preferred(source,System.currentTimeMillis());
@@ -131,6 +127,10 @@ final class CloudSpool {
             if(chosenSize<=0||chosenSize>MAX)continue;
             guard.check();Thread.sleep(1500);guard.check();
             if(!chosen.isFile()||chosen.length()!=chosenSize||chosen.lastModified()!=chosenMtime)continue;
+            String hash=sha(source,guard);
+            if(!hash.equals(m.optString("source_sha256"))||source.length()!=e.size||source.lastModified()!=e.mtime)throw new IOException("Source differs from ASR input");
+            JSONObject offer=new JSONObject().put("id",e.id).put("fingerprint",HistoryImport.identity(e)).put("engine","local")
+                .put("size",e.size).put("sha256",hash).put("text_size",text.length).put("text_sha256",sha(text));
             if(!chosen.equals(source)){
                 // Reject two OEM rows sharing the same source.
                 int owners=0;for(HistoryImport.Entry row:HistoryImport.catalogAuto(c))if(row.path.equals(e.path))owners++;
@@ -139,6 +139,7 @@ final class CloudSpool {
                 if(chosen.length()!=chosenSize||chosen.lastModified()!=chosenMtime)continue;
                 offer.put("format","mp3").put("size",chosenSize).put("sha256",mp3Hash);
             }
+            if(!chosen.equals(RecordingAudio.preferred(source,System.currentTimeMillis())))continue;
             String record=sendTo(c,e,chosen,offer,text,guard,"org.sogoupromise.agent.spool.v193");
             if(!recordId(e).equals(record))throw new IOException("Unexpected automatic record identity");
             return true;
