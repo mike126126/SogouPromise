@@ -24,6 +24,7 @@ final class NativeDocumentDetail {
         // AndroidX lifecycle dispatch covers both camera completion and list
         // entry. The scanner's document-detail class was omitted by the old
         // audit name filter; bind only if the live page and data agree.
+        try{NativeDocumentDeletion.install(cl);}catch(Throwable e){android.util.Log.w("SogouASRProbe","Native local document delete ABI unavailable");}
         Class<?> fragment=Class.forName("androidx.fragment.app.Fragment",false,cl);
         Method resume=fragment.getDeclaredMethod("performResume");
         Method destroy=fragment.getDeclaredMethod("performDestroyView");
@@ -43,6 +44,16 @@ final class NativeDocumentDetail {
                 }catch(Throwable ignored){}
             }
         });
+        // Replace the original gallery deletion dialog only when an exact
+        // no-argument native entry point exists and the visible group matches.
+        try{
+            Class<?> gallery=Class.forName(SCANNER+"picmanage.PicGalleryFragment",false,cl);
+            for(Method method:gallery.getDeclaredMethods())if(method.getName().equals("showDeleteDialog")&&method.getParameterTypes().length==0&&method.getReturnType()==void.class){
+                XposedBridge.hookMethod(method,new XC_MethodHook(){
+                    @Override protected void beforeHookedMethod(MethodHookParam p){Controller c=controllers.get(p.thisObject);if(c!=null&&c.bound!=null&&c.same(c.bound)){p.setResult(null);c.delete();}}
+                });
+            }
+        }catch(Throwable ignored){}
         XposedBridge.hookMethod(destroy,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p){
                 Controller old=controllers.remove(p.thisObject);if(old!=null)old.close();
@@ -163,6 +174,16 @@ final class NativeDocumentDetail {
             try{Snapshot now=snapshot(owner);return live()&&now!=null&&s.identity.equals(now.identity);}
             catch(Exception e){return false;}
         }
+        void delete(){
+            if(working||bound==null||!same(bound))return;
+            final Snapshot s=bound;
+            NativeDocumentDeletion.show(activity,new NativeDocumentDeletion.Target(){
+                @Override public String id(){return s.id;}
+                @Override public boolean live(){return same(s);}
+                @Override public NativeImageManifest manifest(AutoDispatch.Guard guard)throws Exception{return NativeImageManifest.read(s.group,s.pages,null,guard);}
+                @Override public void changed(boolean local){if(local){close();return;}result=null;if(content!=null)content.setVisibility(View.GONE);if(label!=null)label.setText("提取文本");nextRefresh=0;schedule();}
+            });
+        }
         void extract(){
             if(working||bound==null||!same(bound))return;
             if(result!=null&&"done".equals(result.optString("processing"))){
@@ -243,6 +264,7 @@ final class NativeDocumentDetail {
             rawTab.setOnClickListener(v->{showRaw=true;updateText();});
             body=new TextView(activity);body.setTextIsSelectable(true);body.setTextSize(16);
             content.addView(tabs,new LinearLayout.LayoutParams(-1,-2));content.addView(body,new LinearLayout.LayoutParams(-1,-2));
+            Button delete=new Button(activity);delete.setText("删除文档");delete.setOnClickListener(v->delete());content.addView(delete,new LinearLayout.LayoutParams(-1,-2));
             parent.addView(content,index,new LinearLayout.LayoutParams(-1,-2));
         }
         void updateText(){

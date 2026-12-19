@@ -17,7 +17,7 @@ PACKAGE = "com.sogou.iot.dolphin.launcher"
 NAMESPACES = ("Lcom/sogou/iot/b1pro/launcher/", "Lcom/sogou/iot/busi/scanner/")
 RELEVANT = re.compile(
     r"setting|profile|personal|about|recorddetail|recordlist|recordpics|"
-    r"picinfo|picgroup|document|camera|ocr|photo|sentence|sessiondao|"
+    r"picinfo|picgroup|piclist|picgallery|gallery|scanner|document|camera|ocr|photo|paragraph|sentence|sessiondao|"
     r"recordrepository|recordpic|markdao|image", re.I
 )
 
