@@ -54,7 +54,7 @@ final class NativeListStatus {
         final WeakReference<TextView> label,title;
         final String id,path;
         CharSequence original,originalTitle;
-        final int originalLines;
+        final int originalLines,originalMaxHeight;
         final android.text.TextUtils.TruncateAt originalEllipsize;
         final boolean localPreview;
         String applied,appliedTitle;
@@ -62,7 +62,7 @@ final class NativeListStatus {
         Row(View v,TextView l,TextView t,String i,String p,boolean local){
             view=new WeakReference<>(v);label=new WeakReference<>(l);title=new WeakReference<>(t);
             id=i;path=p;original=l.getText();originalTitle=t.getText();localPreview=local;
-            originalLines=l.getMaxLines();originalEllipsize=l.getEllipsize();
+            originalLines=l.getMaxLines();originalMaxHeight=l.getMaxHeight();originalEllipsize=l.getEllipsize();
             l.setMaxLines(2);l.setEllipsize(android.text.TextUtils.TruncateAt.END);
         }
         void restoreContent(){
@@ -78,7 +78,7 @@ final class NativeListStatus {
         void restore(){
             restoreContent();restoreTitle();
             TextView t=label.get();
-            if(t!=null){t.setMaxLines(originalLines);t.setEllipsize(originalEllipsize);}
+            if(t!=null){if(originalLines>=0)t.setMaxLines(originalLines);else if(originalMaxHeight>=0)t.setMaxHeight(originalMaxHeight);t.setEllipsize(originalEllipsize);}
         }
     }
     private static final Runnable CLOUD_REFRESH=()->refreshCloud();

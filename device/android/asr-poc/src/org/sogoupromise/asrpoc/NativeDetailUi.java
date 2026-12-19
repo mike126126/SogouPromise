@@ -196,8 +196,15 @@ final class NativeDetailUi {
             }
             JSONObject r=HistoryImport.readJson(new File(j,"result.json"));
             if(r!=null){
-                if("all_segments_confirmed".equals(r.optString("status")))
+                if("all_segments_confirmed".equals(r.optString("status"))){
+                    JSONObject source=HistoryImport.readJson(new File(j,"history-source.json"));
+                    if(source==null||!source.optString("normalized_sha256").matches("[a-f0-9]{64}")||
+                       !source.optString("normalized_sha256").equals(r.optString("input_sha256"))||
+                       source.optLong("normalized_samples",0)<=0||
+                       !j.getName().endsWith("-"+source.optString("normalized_sha256")))
+                        return new State(entry,"failed","转写结果身份待核实","",0);
                     return new State(entry,"done","本地离线转写完成",r.optString("transcript"),100,r);
+                }
                 return new State(entry,"failed","转写未完成 · 保留检查点","",0);
             }
             JSONObject p=HistoryImport.readJson(new File(j,"progress.json"));
