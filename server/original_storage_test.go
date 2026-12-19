@@ -1,0 +1,131 @@
+package main
+
+import (
+ "bytes"
+ "context"
+ "io"
+ "net/http"
+ "net/url"
+ "os"
+ "path/filepath"
+ "strings"
+ "testing"
+)
+
+func TestOriginalNameLocalDualMigration(t *testing.T){
+ ctx:=t.Context()
+ root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ if e:=adminFromStdin(root,testUser,false,strings.NewReader(testPass));e!=nil{t.Fatal(e)}
+ s,e:=openStore(root);if e!=nil{t.Fatal(e)};defer s.close()
+ p:=openProductionTest(t,s);p.login(testPass)
+ dev,rec:=strings.Repeat("1",32),strings.Repeat("a",64)
+ token:=p.pair(dev)
+ other:=p.pair(strings.Repeat("2",32))
+ home:=localBackend(s,strings.Repeat("a",64));home.reserve=0
+ br:=t.TempDir();if e=os.Chmod(br,0700);e!=nil{t.Fatal(e)}
+ backup:=&localAudioStore{dataDir:br,id:strings.Repeat("b",64)}
+ for _,d:=range []*localAudioStore{home,backup}{if e=d.probe(ctx,true,true);e!=nil{t.Fatal(e)}}
+ b:=&stageB{s:s,remote:home};s.phaseB=b
+ p.request("POST","/v3/sync/record",liveMetadata{dev,rec,7,"2026-12-18 11:24:27"},token,false,nil,200)
+ raw:=bytes.Repeat(syntheticMP3Frame(true),3)
+ id:=uploadIdentity{1,dev,rec,"mp3",int64(len(raw)),hashHex(raw)}
+ p.upload(id,token,raw)
+ if ok,e:=b.storageStep(ctx);!ok||e!=nil{t.Fatal(ok,e)}
+ old,_:=localAudioName(id)
+ a,z:="local/"+home.id,"local/"+backup.id
+ tx,e:=s.db.Begin();if e!=nil{t.Fatal(e)}
+ if e=seedDual(tx,a,z);e!=nil{tx.Rollback();t.Fatal(e)}
+ if e=tx.Commit();e!=nil{t.Fatal(e)}
+ dual:=&dualStore{s:s,home:storageDestination{a,home,func(ctx context.Context)error{return home.probe(ctx,false,false)}},backup:storageDestination{z,backup,func(ctx context.Context)error{return backup.probe(ctx,false,false)}}}
+ b.remote=dual
+ if ok,e:=dual.replicate(ctx);!ok||e!=nil{t.Fatal(ok,e)}
+ bindOriginalNaming(home,s,a);bindOriginalNaming(backup,s,z)
+ endpoint:="/v3/device/library/original-name"
+ filename:="20261218112427_会议 #+%.mp3"
+ header:=map[string]string{originalNameHeader:url.QueryEscape(filename)}
+ p.request("POST",endpoint,id,other,false,header,401)
+ p.request("POST",endpoint,id,token,false,map[string]string{originalNameHeader:url.QueryEscape("../test.mp3")},422)
+ wrong:=id;wrong.SHA=strings.Repeat("f",64);p.request("POST",endpoint,wrong,token,false,header,409)
+ p.request("POST",endpoint,id,token,false,header,200)
+ p.request("POST",endpoint,id,token,false,map[string]string{originalNameHeader:url.QueryEscape("改名.mp3")},200)
+ rel,e:=home.naming.relative(id,false);if e!=nil||filepath.Base(rel)!=filename||!strings.Contains(rel,"2026.12"){t.Fatal(rel,e)}
+ if read,e:=home.naming.relative(id,true);e!=nil||read!=""{t.Fatal("legacy path changed before verified copy",read,e)}
+ check:=func(d *localAudioStore){t.Helper();r,e:=d.openRange(ctx,id,0,id.Bytes-1);if e!=nil{t.Fatal(e)};v,e:=io.ReadAll(r);r.Close();if e!=nil||!bytes.Equal(v,raw){t.Fatal("read mismatch",e)}}
+ check(home);check(backup)
+ // An unknown file with the same name blocks the migration, never overwrites.
+ dst:=filepath.Join(home.path(),filepath.FromSlash(rel))
+ if e=os.MkdirAll(filepath.Dir(dst),0700);e!=nil{t.Fatal(e)}
+ if e=os.WriteFile(dst,[]byte("unrelated"),0600);e!=nil{t.Fatal(e)}
+ if ok,e:=b.originalNameStep(ctx);!ok||e!=nil{t.Fatal(ok,e)}
+ if v,e:=os.ReadFile(dst);e!=nil||string(v)!="unrelated"{t.Fatal("overwrote conflict",e)}
+ if _,e=os.Stat(filepath.Join(home.path(),old));e!=nil{t.Fatal("legacy removed on failure",e)}
+ check(home)
+ if e=os.Remove(dst);e!=nil{t.Fatal(e)}
+ if _,e=s.db.Exec("UPDATE asset_name_layout SET next_at=0");e!=nil{t.Fatal(e)}
+ if ok,e:=b.originalNameStep(ctx);!ok||e!=nil{t.Fatal(ok,e)}
+ if _,e=os.Stat(filepath.Join(home.path(),old));!os.IsNotExist(e){t.Fatal("old local key not retired",e)}
+ if _,e=os.Stat(filepath.Join(backup.path(),old));e!=nil{t.Fatal("standby retired prematurely",e)}
+ check(home);check(backup)
+ // Simulate restart of target adapters. The persisted layout is authoritative.
+ bindOriginalNaming(home,s,a);bindOriginalNaming(backup,s,z)
+ if ok,e:=b.originalNameStep(ctx);!ok||e!=nil{t.Fatal(ok,e)}
+ if _,e=os.Stat(filepath.Join(backup.path(),old));!os.IsNotExist(e){t.Fatal("standby legacy not retired",e)}
+ check(home);check(backup)
+ if _,e=s.db.Exec("UPDATE storage_roles SET active=? WHERE id=1",z);e!=nil{t.Fatal(e)}
+ r,e:=dual.openRange(ctx,id,0,id.Bytes-1);if e!=nil{t.Fatal(e)}
+ v,e:=io.ReadAll(r);r.Close();if e!=nil||!bytes.Equal(v,raw){t.Fatal("failover read mismatch",e)}
+ // Same name of another recording is assigned a distinct directory.
+ rec2:=strings.Repeat("b",64);p.request("POST","/v3/sync/record",liveMetadata{dev,rec2,7,"2026-12-18 11:24:27"},token,false,nil,200)
+ id2:=id;id2.Record=rec2
+ p.request("POST","/v1/uploads/status",id2,token,false,header,200)
+ rel2,e:=home.naming.relative(id2,false);if e!=nil||rel2==rel||filepath.Base(rel2)!=filename{t.Fatal("collision",rel2,e)}
+ // Legacy client still uploads with no new header.
+ if e=dual.remove(ctx,id);e!=nil{t.Fatal(e)}
+ if _,e=os.Stat(dst);!os.IsNotExist(e){t.Fatal("named home not removed",e)}
+ if _,e=os.Stat(filepath.Join(backup.path(),filepath.FromSlash(rel)));!os.IsNotExist(e){t.Fatal("named standby not removed",e)}
+}
+
+type originalNameTransport func(*http.Request)(*http.Response,error)
+func(f originalNameTransport)RoundTrip(r *http.Request)(*http.Response,error){return f(r)}
+
+func TestOriginalNameS3PathAndConditionalWrite(t *testing.T){
+ raw:=[]byte("test recording");id:=uploadIdentity{1,strings.Repeat("1",32),strings.Repeat("a",64),"mp3",int64(len(raw)),hashHex(raw)}
+ file:=filepath.Join(t.TempDir(),"source");if e:=os.WriteFile(file,raw,0600);e!=nil{t.Fatal(e)}
+ data:=map[string][]byte{};var named string
+ d:=&dogeStore{prefix:"test",physical:"private",endpoint:"example.invalid",region:"test",creds:dogeCredentials{Access:"test",Secret:"secret"}}
+ key:=d.namedKey(id,"搜狗 E1-device/2026.12/会议 #+%.mp3")
+ d.client=&http.Client{Transport:originalNameTransport(func(r *http.Request)(*http.Response,error){
+  status:=200;var body []byte
+  k:=strings.TrimPrefix(r.URL.Path,"/")
+  if k==key{
+   named=r.URL.EscapedPath()
+   if named!=s3PathEscape("/"+key)||!strings.Contains(named,"%20%23%2B%25"){t.Fatalf("escaped key %s",named)}
+   if r.Method=="PUT"&&(r.Header.Get("If-None-Match")!="*"||!strings.Contains(r.Header.Get("Authorization"),"if-none-match")){t.Fatal("conditional PUT missing or unsigned")}
+  }
+  switch r.Method{
+  case "PUT":
+   v,_:=io.ReadAll(r.Body);r.Body.Close()
+   if _,ok:=data[k];ok&&r.Header.Get("If-None-Match")=="*"{status=412}else{data[k]=v}
+  case "GET":
+   if r.Header.Get("Authorization")==""{status=403}else if v,ok:=data[k];ok{body=v}else{status=404}
+  case "DELETE":delete(data,k);status=204
+  }
+  return &http.Response{StatusCode:status,ContentLength:int64(len(body)),Header:make(http.Header),Body:io.NopCloser(bytes.NewReader(body))},nil
+ })}
+ ctx:=t.Context()
+ if e:=d.persistKey(ctx,id,file,key,true);e!=nil{t.Fatal(e)}
+ if named==""{t.Fatal("named request missing")}
+ if e:=d.persistKey(ctx,id,file,key,true);e!=nil{t.Fatal("idempotent named PUT",e)}
+ data[key]=[]byte("foreign object")
+ if e:=d.persistKey(ctx,id,file,key,true);e==nil{t.Fatal("foreign object accepted")}
+ if string(data[key])!="foreign object"{t.Fatal("foreign object overwritten")}
+ if e:=d.removeNamedVerified(ctx,id,key);e==nil{t.Fatal("foreign object deleted")}
+ data[key]=raw
+ if e:=d.removeNamedVerified(ctx,id,key);e!=nil{t.Fatal(e)}
+ if _,ok:=data[key];ok{t.Fatal("named object retained")}
+}
+
+func TestOriginalFilenameSafety(t *testing.T){
+ for _,name:=range []string{"../x.wav","/x.wav","a\\b.wav",".hidden.wav","x.mp3","x.wav\n"," x.wav",strings.Repeat("x",256)+".wav"}{if validOriginalFilename(name,"wav"){t.Fatal("unsafe accepted",name)}}
+ for _,name:=range []string{"20261218_会议.WAV","a #+%.wav","访谈（甲）.wav"}{if !validOriginalFilename(name,"wav"){t.Fatal("valid rejected",name)}}
+}

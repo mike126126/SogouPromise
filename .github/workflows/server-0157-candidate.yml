@@ -1,0 +1,47 @@
+name: Linux server 0.15.7 candidate
+on:
+  push:
+    branches: [develop/fnos]
+    paths: ['server/**', 'frontend/**', 'deploy/**', '.github/workflows/server-0157-candidate.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    if: github.ref == 'refs/heads/develop/fnos' && github.repository == 'mike126126/SogouPromise'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Verify
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          diff -qr frontend/app server/pwa_app
+          (cd server && CGO_ENABLED=0 go mod verify && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test -count=1 ./...)
+          python3 -B deploy/manage_test.py
+          node scripts/pwa-install-context-test.cjs
+      - name: Build Linux candidates
+        env:
+          CGO_ENABLED: '0'
+          GOOS: linux
+          GOFLAGS: -mod=readonly
+        run: |
+          mkdir -p dist
+          (cd server && GOARCH=amd64 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/SogouPromise-0.15.7-linux-amd64 .)
+          (cd server && GOARCH=arm64 go build -trimpath -ldflags="-s -w -buildid=" -o ../dist/SogouPromise-0.15.7-linux-arm64 .)
+          test "$(dist/SogouPromise-0.15.7-linux-amd64 --schema-version)" = 14
+          cp deploy/manage.py dist/manage.py
+          cp docs/server-prelaunch-0.15.7.md dist/README.md
+          (cd dist && sha256sum SogouPromise-* manage.py README.md > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SogouPromise-0.15.7-Linux-Candidate
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

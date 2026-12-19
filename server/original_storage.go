@@ -112,14 +112,15 @@ func(n *originalNaming) remove(ctx context.Context,b remoteBackend,id uploadIden
   switch d:=b.(type){
   case *localAudioStore:
    raw:=d.withRelative(rel);r,er:=raw.objectRoot(false)
-   if er==nil{leaf,_:=raw.objectName(id);_,er=r.Lstat(leaf);if er==nil{er=checkAudioFile(ctx,r,leaf,id.Bytes,id.SHA)};r.Close()}
+   if er==nil{leaf,_:=raw.objectName(id);_,statErr:=r.Lstat(leaf);if statErr==nil{statErr=checkAudioFile(ctx,r,leaf,id.Bytes,id.SHA)};r.Close();if statErr!=nil&&!errors.Is(statErr,os.ErrNotExist){return statErr};if e=raw.remove(ctx,id);e!=nil{return e}}
    if er!=nil&&!errors.Is(er,os.ErrNotExist){return er}
-   if er==nil{if e=raw.remove(ctx,id);e!=nil{return e}}
   case *dogeStore:
    if e=d.removeNamedVerified(ctx,id,d.namedKey(id,rel));e!=nil{return e}
   }
  }
- return removeLegacyAudio(ctx,b,id)
+ if e=removeLegacyAudio(ctx,b,id);e!=nil{return e}
+ if e=os.Remove(replicaPath(n.s,id,"name-layout/"+n.target));e!=nil&&!errors.Is(e,os.ErrNotExist){return e}
+ return nil
 }
 func removeLegacyAudio(ctx context.Context,b remoteBackend,id uploadIdentity)error{
  switch d:=b.(type){case *localAudioStore:return d.withRelative("").remove(ctx,id);case *dogeStore:return d.deleteKey(ctx,d.objectKey(id))}
@@ -147,7 +148,7 @@ func(b *stageB) originalNameStep(ctx context.Context)(bool,error){
   n:=originalNamingFor(backend);if n==nil{continue}
   id:=uploadIdentity{Protocol:1}
   var ready int
-  q:="SELECT a.device_id,a.record_id,a.format,a.sha256,u.size,COALESCE(l.ready,0) FROM asset_original_names a JOIN uploads u USING(device_id,record_id,format,sha256) JOIN remote_assets r USING(device_id,record_id,format,sha256) JOIN record_library v USING(device_id,record_id) LEFT JOIN asset_name_layout l ON l.target=? AND l.device_id=a.device_id AND l.record_id=a.record_id AND l.format=a.format AND l.sha256=a.sha256 WHERE u.receipt<>'' AND r.state='verified' AND v.cloud_deleted=0 AND COALESCE(l.cleaned,0)=0 AND COALESCE(l.next_at,0)<=?"
+  q:="SELECT a.device_id,a.record_id,a.format,a.sha256,u.size,COALESCE(l.ready,0) FROM asset_original_names a JOIN uploads u USING(device_id,record_id,format,sha256) JOIN remote_assets r USING(device_id,record_id,format,sha256) JOIN record_library v USING(device_id,record_id) LEFT JOIN asset_name_layout l ON l.target=? AND l.device_id=a.device_id AND l.record_id=a.record_id AND l.format=a.format AND l.sha256=a.sha256 WHERE u.receipt<>'' AND r.state='verified' AND v.cloud_deleted=0 AND COALESCE(l.cleaned,0)=0 AND COALESCE(l.next_at,0)<=? AND NOT EXISTS(SELECT 1 FROM ai_jobs j WHERE j.device_id=a.device_id AND j.record_id=a.record_id AND j.kind='asr' AND j.model='tencent/16k_zh' AND j.state IN ('running','retry'))"
   args:=[]any{n.target,time.Now().Unix()}
   if dual!=nil{q+=" AND EXISTS(SELECT 1 FROM storage_copies c WHERE c.target=? AND c.device_id=a.device_id AND c.record_id=a.record_id AND c.format=a.format AND c.sha256=a.sha256 AND c.verified=1)";args=append(args,n.target)}
   q+=" ORDER BY a.device_id,a.record_id,a.format LIMIT 1"
@@ -166,7 +167,15 @@ func(b *stageB) originalNameStep(ctx context.Context)(bool,error){
     if e==nil{e=verifyNamedReader(ctx,r,id)}
    }
   }
+  if e==nil{
+   // Old presigned URLs can outlive a task submission. Keep the old key
+   // while Tencent is processing or may still fetch the audio.
+   var pending int
+   e=b.s.db.QueryRow("SELECT count(*) FROM ai_jobs WHERE device_id=? AND record_id=? AND kind='asr' AND model='tencent/16k_zh' AND state IN ('running','retry')",id.Device,id.Record).Scan(&pending)
+   if e==nil&&pending!=0{e=errors.New("waiting for active Tencent ASR")}
+  }
   if e==nil{e=removeLegacyAudio(ctx,backend,id)}
+  if e==nil{e=os.Remove(replicaPath(n.s,id,"name-layout/"+n.target));if errors.Is(e,os.ErrNotExist){e=nil}}
   if e==nil{return true,n.markClean(id)}
   if ctx.Err()!=nil{return false,ctx.Err()}
   return true,n.retry(id)
