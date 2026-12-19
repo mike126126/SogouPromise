@@ -271,7 +271,7 @@ func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
    // objects, including a copy whose upload succeeded before its receipt.
    for _,p:=range m.Pages{for _,t:=range targets{if e=imageRemove(r.Context(),t,imageOriginalPath(dev,p),p);e!=nil{libraryFail(w,liberr(503,"image_delete_pending","Cloud deletion incomplete; retry."));return}}}
    s.mu.Lock()
-   tx,err:=s.db.Begin()
+   tx,err=s.db.Begin()
    if err==nil{
     _,err=tx.Exec("UPDATE image_document_pages SET stored=0 WHERE device_id=? AND document_id=?",dev,id)
     if err==nil{_,err=tx.Exec("UPDATE image_documents SET state='deleted' WHERE device_id=? AND document_id=?",dev,id)}

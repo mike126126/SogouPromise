@@ -6,6 +6,7 @@ import (
  "encoding/json"
  "errors"
  "net/http"
+ "os"
  "sync"
  "strings"
  "time"
@@ -62,7 +63,7 @@ func configureStageB(s *store)(*stageB,error){
  if _,e=s.db.Exec("INSERT OR IGNORE INTO stageb_config(id,target) VALUES(1,?)",newTarget);e!=nil{return nil,e}
  bindOriginalNaming(d,s,newTarget)
  b:=&stageB{s:s,remote:d}
- if ai!=nil{b.ai=ai;b.asrModel=ai.asrModel;b.chatModel=ai.chatModel}
+ if ai!=nil{b.ai=ai;b.asrModel=ai.asrModel;b.chatModel=ai.chatModel;b.visionModel=os.Getenv("SOGOU_VISION_MODEL");if b.visionModel!=""&&!validModel(b.visionModel){return nil,errors.New("invalid vision model")}}
  return b,nil
 }
 
