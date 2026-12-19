@@ -81,6 +81,7 @@ final class NativeDetailUi {
         final Button button;final TextView tips;final ProgressBar progress;final View bar,list;
         final Handler handler=new Handler(Looper.getMainLooper());
         final String originalLabel;final CharSequence originalTips;
+        final NativeSummaryPicker summaryPicker;
         boolean closed,reading,owned,preparing;long submittedAt;Key key;State state;
         boolean projecting;
         final Runnable tick=this::poll;
@@ -94,9 +95,20 @@ final class NativeDetailUi {
             originalLabel=r.getResources().getString(TRANS_TEXT);
             if(!"立即转写".equals(originalLabel.trim()))throw new IOException("Unexpected transfer label");
             originalTips=tips.getText();
+            summaryPicker=new NativeSummaryPicker(a,root,list,new NativeSummaryPicker.Source(){
+                @Override public String identity()throws Exception{Key k=current();return k==null?null:k.id+"\n"+k.path+"\n"+k.size+"\n"+k.mtime;}
+                @Override public HistoryImport.Entry resolve(String id)throws Exception{
+                    for(HistoryImport.Entry e:HistoryImport.catalog(a.getApplicationContext())){
+                        String candidate=e.id+"\n"+e.path+"\n"+e.size+"\n"+e.mtime;
+                        if(candidate.equals(id))return e;
+                    }
+                    return null;
+                }
+                @Override public boolean live(String id){try{return Controller.this.live()&&id.equals(identity());}catch(Exception e){return false;}}
+            });
         }
         void start(){handler.post(tick);}
-        void close(){closed=true;handler.removeCallbacksAndMessages(null);removeTranscript();}
+        void close(){closed=true;handler.removeCallbacksAndMessages(null);summaryPicker.close();removeTranscript();}
         boolean live(){
             PowerManager pm=(PowerManager)a.getSystemService(Context.POWER_SERVICE);
             return !closed&&!a.isFinishing()&&!a.isDestroyed()&&root.isAttachedToWindow()&&root.isShown()
@@ -124,7 +136,7 @@ final class NativeDetailUi {
         }
         void rebind(){
             if(closed)return;
-            try{if(canOwn())bind();}catch(Throwable ignored){}
+            try{summaryPicker.bind();if(canOwn())bind();}catch(Throwable ignored){}
         }
         void bind(){
             owned=true;button.setOnClickListener(v->click());render();
@@ -134,6 +146,7 @@ final class NativeDetailUi {
             handler.postDelayed(tick,2000L);
             if(!live())return;
             try{
+                summaryPicker.bind();
                 if(!canOwn()&&!NativeTranscriptProjection.isProjected(fragment))return;
                 if(!owned&&canOwn())bind();
                 Key now=current();
