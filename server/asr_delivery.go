@@ -13,13 +13,16 @@ import (
  "time"
 )
 
-// Only static configured private S3 credentials are used here. Expiring
-// DogeCloud STS credentials keep the existing scoped application route.
+// Sign an exact private cloud object, never exposing storage credentials to
+// the browser. Temporary credentials bound the signed URL lifetime.
 func(d *dogeStore) asrDirectURL(ctx context.Context,id uploadIdentity)(string,error){
+ check,cancel:=context.WithTimeout(ctx,15*time.Second);defer cancel()
  d.mu.Lock()
- region,creds,host,physical,pathStyle:=d.region,d.creds,d.endpoint,d.physical,d.pathStyle
+ region:=d.region
+ if region==""{if e:=d.renew(check);e!=nil{d.mu.Unlock();return "",errors.New("direct S3 credentials unavailable")};region="automatic"}
+ creds,host,physical,pathStyle,expiry:=d.creds,d.endpoint,d.physical,d.pathStyle,d.expiry
  d.mu.Unlock()
- if region==""||creds.Access==""||creds.Secret==""||creds.Token!=""{return "",errors.New("direct S3 delivery unavailable")}
+ if creds.Access==""||creds.Secret==""||host==""||physical==""{return "",errors.New("direct S3 delivery unavailable")}
  key,e:=d.resolvedKey(id);if e!=nil{return "",e}
  path:="/"+key
  if pathStyle{path="/"+physical+path}else{host=physical+"."+host}
@@ -27,7 +30,10 @@ func(d *dogeStore) asrDirectURL(ctx context.Context,id uploadIdentity)(string,er
  now:=time.Now().UTC()
  date,stamp:=now.Format("20060102"),now.Format("20060102T150405Z")
  scope:=date+"/"+region+"/s3/aws4_request"
- q:=url.Values{"X-Amz-Algorithm":{"AWS4-HMAC-SHA256"},"X-Amz-Credential":{creds.Access+"/"+scope},"X-Amz-Date":{stamp},"X-Amz-Expires":{"21600"},"X-Amz-SignedHeaders":{"host"}}
+ ttl:=int64(21600)
+ if creds.Token!=""{if remain:=expiry-now.Unix()-60;remain<ttl{ttl=remain};if ttl<60{return "",errors.New("direct S3 credentials expire too soon")}}
+ q:=url.Values{"X-Amz-Algorithm":{"AWS4-HMAC-SHA256"},"X-Amz-Credential":{creds.Access+"/"+scope},"X-Amz-Date":{stamp},"X-Amz-Expires":{fmt.Sprint(ttl)},"X-Amz-SignedHeaders":{"host"}}
+ if creds.Token!=""{q.Set("X-Amz-Security-Token",creds.Token)}
  u.RawQuery=strings.ReplaceAll(q.Encode(),"+","%20")
  canonical:="GET\n"+u.EscapedPath()+"\n"+u.RawQuery+"\nhost:"+host+"\n\nhost\nUNSIGNED-PAYLOAD"
  signing:=mac256(mac256(mac256(mac256([]byte("AWS4"+creds.Secret),date),region),"s3"),"aws4_request")
@@ -35,7 +41,6 @@ func(d *dogeStore) asrDirectURL(ctx context.Context,id uploadIdentity)(string,er
  u.RawQuery+="&X-Amz-Signature="+sig
  // Prove the signed URL works using a bounded byte-range read before
  // sending a potentially billable recognition request.
- check,cancel:=context.WithTimeout(ctx,15*time.Second);defer cancel()
  req,e:=http.NewRequestWithContext(check,"GET",u.String(),nil);if e!=nil{return "",errors.New("direct URL invalid")}
  req.Header.Set("Range","bytes=0-0");req.Header.Set("Accept-Encoding","identity")
  res,e:=d.client.Do(req);if e!=nil{return "",errors.New("direct URL preflight unavailable")};defer res.Body.Close()
@@ -47,6 +52,8 @@ func(d *dogeStore) asrDirectURL(ctx context.Context,id uploadIdentity)(string,er
 // preserving the existing URL delivery for larger recordings.
 func(b *stageB) tencentTaskPayload(ctx context.Context,id uploadIdentity)(map[string]any,error){
  payload:=map[string]any{"EngineModelType":"16k_zh","ChannelNum":1,"ResTextFormat":3,"SpeakerDiarization":1}
+ cloudURL,cloud,e:=b.asrCloudURL(ctx,id);if e!=nil{return nil,e}
+ if cloudURL!=""{payload["SourceType"]=0;payload["Url"]=cloudURL;return payload,nil}
  if id.Bytes>0&&id.Bytes<=5_000_000{
   file,cleanup,e:=b.audioForAI(ctx,id);if e!=nil{return nil,e};defer cleanup()
   f,e:=os.Open(file);if e!=nil{return nil,e};defer f.Close()
@@ -56,25 +63,34 @@ func(b *stageB) tencentTaskPayload(ctx context.Context,id uploadIdentity)(map[st
   payload["SourceType"]=1;payload["Data"]=data;payload["DataLen"]=id.Bytes
   return payload,nil
  }
- link,e:=b.asrDeliveryURL(ctx,id);if e!=nil{return nil,e}
+ if cloud{return nil,&providerError{"tencent_cloud_audio_unavailable",false}}
+ link,e:=b.tencentAudioURL(id);if e!=nil{return nil,e}
  payload["SourceType"]=0;payload["Url"]=link;return payload,nil
 }
 
-func(b *stageB) asrDeliveryURL(ctx context.Context,id uploadIdentity)(string,error){
+// Cloud availability is distinct from successful signing. If cloud is
+// configured but not ready, do not silently route a large task through NAS.
+func(b *stageB) asrCloudURL(ctx context.Context,id uploadIdentity)(string,bool,error){
  if dual,ok:=b.remote.(*dualStore);ok{
-  active,standby,_,e:=dual.roles();if e!=nil{return "",e}
-  // A verified configured S3 replica can serve ASR directly even if NAS
-  // is the active store. Never sign an unverified or unrelated object.
+  active,standby,_,e:=dual.roles();if e!=nil{return "",false,e}
+  cloud:=false
   for _,dest:=range []storageDestination{active,standby}{
-   d,ok:=dest.remote.(*dogeStore);if !ok{continue}
-   verified,e:=dual.receipt(dest.target,id);if e!=nil{return "",e}
-   if verified{if u,e:=d.asrDirectURL(ctx,id);e==nil{return u,nil}}
+   d,ok:=dest.remote.(*dogeStore);if !ok{continue};cloud=true
+   verified,e:=dual.receipt(dest.target,id);if e!=nil{return "",true,e}
+   if verified{if u,e:=d.asrDirectURL(ctx,id);e==nil{return u,true,nil}}
   }
+  return "",cloud,nil
  }
  if d,ok:=b.remote.(*dogeStore);ok{
-  // Bypass reverse proxy and the application's provider timeout for long
-  // objects only when the private object's signed range probe succeeds.
-  if id.Bytes>=10_000_000{if u,e:=d.asrDirectURL(ctx,id);e==nil{return u,nil}}
+  // Single storage tasks are selected from verified remote_assets.
+  u,e:=d.asrDirectURL(ctx,id);if e!=nil{return "",true,nil};return u,true,nil
  }
+ return "",false,nil
+}
+
+func(b *stageB) asrDeliveryURL(ctx context.Context,id uploadIdentity)(string,error){
+ u,cloud,e:=b.asrCloudURL(ctx,id);if e!=nil{return "",e}
+ if u!=""{return u,nil}
+ if cloud{return "",&providerError{"tencent_cloud_audio_unavailable",false}}
  return b.tencentAudioURL(id)
 }

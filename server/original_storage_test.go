@@ -118,8 +118,11 @@ func TestOriginalNameLocalDualMigration(t *testing.T){
  if _,e=webKey(s,true);e!=nil{t.Fatal(e)}
  if _,e=s.db.Exec("UPDATE storage_roles SET active=? WHERE id=1",a);e!=nil{t.Fatal(e)}
  link,e:=delivery.asrDeliveryURL(ctx,id);if e!=nil||!strings.Contains(link,"private.example.invalid")||probes!=1{t.Fatal("verified standby not selected",e)}
+ payload,e=delivery.tencentTaskPayload(ctx,id);if e!=nil||payload["SourceType"]!=0||payload["Data"]!=nil||!strings.Contains(payload["Url"].(string),"private.example.invalid")||probes!=2{t.Fatal("short cloud audio did not use direct URL",e)}
  if _,e=s.db.Exec("UPDATE storage_copies SET verified=0 WHERE target=?",z);e!=nil{t.Fatal(e)}
- link,e=delivery.asrDeliveryURL(ctx,id);if e!=nil||!strings.HasPrefix(link,"https://nas.example.invalid:51888/v1/asr/audio?")||probes!=1{t.Fatal("unverified standby selected",e)}
+ link,e=delivery.asrDeliveryURL(ctx,id);if e==nil||link!=""||probes!=2{t.Fatal("unverified standby selected",e)}
+ longID:=id;longID.Bytes=5_000_001
+ if p,e:=delivery.tencentTaskPayload(ctx,longID);e==nil||p!=nil{t.Fatal("large cloud task fell back to NAS")}
  if _,e=s.db.Exec("UPDATE storage_copies SET verified=1 WHERE target=?",z);e!=nil{t.Fatal(e)}
  // Same name of another recording is assigned a distinct directory.
  rec2:=strings.Repeat("b",64);p.request("POST","/v3/sync/record",liveMetadata{dev,rec2,7,"2026-12-18 11:24:27"},token,false,nil,200)

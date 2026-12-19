@@ -63,8 +63,7 @@ const ProviderPanel=(()=>{
    const label=v=>v?.mode==='local'?'本地存储'+(v.local_folder?' · '+escape(v.local_folder):''):v?.provider==='s3'?'S3 · '+escape(v.bucket||''):'多吉云 · '+escape(v?.bucket||'');
    const warn={active_unavailable:'主存储暂不可用，正在检测是否可切换。',primary_failed:'主存储故障，已启用原副存储。请修复当前副存储；未备份文件可能暂不可访问。',repairing:'原主存储已恢复，正在补齐缺失文件。',ready_to_switch_back:'原主存储已恢复并补齐，可以手动切回。'};
    const top=locked&&!wizard?'<div class="provider-note"><strong>主存储：'+label(settings.primary||{mode:settings.storage_mode,provider:settings.provider,bucket:settings.bucket,local_folder:settings.local_folder})+'</strong>'+(settings.storage_mode==='local'?'<span>'+(settings.local_storage_available?'已连接':'本地存储暂不可用')+'</span>':'')+(dual?'<strong>副存储：'+label(settings.secondary)+'</strong><span>待备份 '+escape(settings.replica_pending??0)+' 份文件 · 当前主存储缺失 '+escape(settings.primary_missing??0)+' 份</span>':'<span>副存储尚未启用。</span>')+(warn[settings.storage_warning]?'<strong role="alert">'+escape(warn[settings.storage_warning])+'</strong>':'')+'</div>':'';
-   const original=locked&&!wizard&&Number.isInteger(settings.original_names_known)?'<div class="provider-note"><strong>原始文件名与归档</strong><span>已获取原名 '+escape(settings.original_names_known)+' 份 · 待获取 '+escape(settings.original_names_unknown)+' 份</span><span>待迁移存储副本 '+escape(settings.original_name_copies_pending)+' 份（主副存储分别统计）</span><span>历史录音可使用 USB 原始文件清单直接匹配，不必重新上传音频。</span><div class="provider-actions">'+button('original-refresh','刷新进度')+button('original-recover','恢复历史原名')+'</div><div id="original-recovery-form"></div></div>':'';
-   root.innerHTML=tabs()+(wizard?'<h2>存储方式</h2>':'')+top+(locked&&(settings.primary?.mode||settings.storage_mode)==='local'?localASRNotice:'')+original+
+   root.innerHTML=tabs()+(wizard?'<h2>存储方式</h2>':'')+top+(locked&&(settings.primary?.mode||settings.storage_mode)==='local'?localASRNotice:'')+
     (dual&&!wizard?'<div class="provider-actions">'+button('storage-refresh','刷新状态')+button('storage-switch','主副切换')+button('storage-disable','停用副存储')+'</div><p class="provider-note">切换仅在目标完整且可用时生效；停用保留原文件，不会清理。</p>':'')+
     (locked&&!wizard?'<label class="provider-label" for="storage-edit">配置</label><select id="storage-edit"><option value="primary">'+(dual?'修复主存储配置':'修改现有存储凭据')+'</option><option value="secondary">'+(dual?'修复副存储配置':'新增副存储 / 迁移')+'</option></select>':'')+
     '<div id="storage-form"></div><div class="provider-actions">'+(wizard?button('provider-skip','暂时跳过'):'')+button('provider-test','测试连接')+button('provider-save',wizard?'保存并继续':'保存配置',true)+'</div>';
@@ -152,25 +151,6 @@ const ProviderPanel=(()=>{
    action('provider-test',async()=>{notify('正在检测存储读写与完整性…');await storageRequest(true);if(visible())notify('存储检测通过。尚未保存配置。')});
    action('provider-save',async()=>{notify('正在验证并保存…');const v=await storageRequest(false);save(v);if(!visible())return;if(wizard)onNext(v);else{render('storage');notify('存储配置已保存。')}});
    action('storage-refresh',async()=>{save(await api('/v1/admin/settings/providers'));render('storage')});
-   action('original-refresh',async()=>{save(await api('/v1/admin/settings/providers'));render('storage')});
-   action('original-recover',async()=>{
-    const devices=await api('/v1/admin/devices');if(!visible())return;
-    const box=find('original-recovery-form');
-    box.innerHTML='<label class="provider-label" for="original-device">选择清单对应的录音笔</label><select id="original-device"><option value="">请选择设备</option>'+devices.filter(d=>d.device_id&&d.device_id!=='00000000000000000000000000000000').map(d=>'<option value="'+escape(d.device_id)+'">'+escape(d.model?'搜狗 '+d.model:'搜狗 E1（旧设备标识）')+' · '+escape(d.device_id.slice(0,12))+'</option>').join('')+'</select><label class="provider-label" for="original-inventory">USB 原始文件清单（JSON）</label><input id="original-inventory" type="file" accept=".json,application/json"><div class="provider-actions">'+button('original-match','匹配并恢复',true)+'</div>';
-    action('original-match',async()=>{
-     const device_id=val('original-device'),file=find('original-inventory')?.files?.[0];
-     if(!device_id||!file||file.size>2097152)throw Error('请选择正确设备和不超过 2 MB 的原始文件清单');
-     let data;try{data=JSON.parse(await file.text())}catch{throw Error('原始文件清单无效')}
-     if(!Array.isArray(data.files)||!data.files.length)throw Error('清单没有音频文件');
-     const files=data.files.map(f=>({filename:f.filename,format:f.format,size:f.size,sha256:f.sha256}));
-     const request={device_id,files,apply:false},v=await api('/v1/admin/original-names/recover',request);
-     const msg='录音笔清单：'+(data.model||'未知型号')+'，可恢复 '+v.matched+' 份；已有原名 '+v.already+' 份；未匹配 '+v.unmatched+' 份；同内容歧义 '+v.ambiguous+' 份。';
-     if(!v.matched){notify(msg);return}
-     if(!confirm(msg+' 确认这是所选设备的原始清单并开始恢复？只写原名，不重新上传音频。'))return;
-     const result=await api('/v1/admin/original-names/recover',{...request,apply:true});
-     save(await api('/v1/admin/settings/providers'));render('storage');notify('已恢复 '+result.matched+' 份原始文件名，存储自动归档。');
-    });
-   });
    action('storage-switch',async()=>{if(!confirm('确认切换主副存储？原数据不会删除。'))return;save(await api('/v1/admin/settings/providers',{action:'storage_switch',consent:true}));render('storage');notify('主副存储已切换。')});
    action('storage-disable',async()=>{if(!confirm('确认停用副存储？副存储原文件保留，后续不会继续同步。'))return;save(await api('/v1/admin/settings/providers',{action:'storage_disable_secondary',consent:true}));render('storage');notify('副存储已停用，历史文件保留。')});
    action('provider-skip',async()=>onSkip(settings));

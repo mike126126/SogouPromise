@@ -243,6 +243,7 @@ try{
   await wait(()=>exists('#provider-skip'),'storage choices');
   assert.equal(await evaluate('document.querySelectorAll("input[name=provider-storage-mode]").length'),2);
   assert(await exists('#local-asr-notice'));
+  assert(!(await exists('#original-recover')));
   await click('input[name=provider-storage-mode][value=cloud]');await wait(()=>exists('#provider-access'),'cloud credentials visible');
   assert(!(await exists('#local-asr-notice')));
   await click('input[name=provider-storage-mode][value=local]');await wait(()=>contains('录音保存目录'),'local storage explanation');
