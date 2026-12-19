@@ -90,7 +90,12 @@ func imageTargets(b remoteBackend)([]imageTarget,string,error){
   var id string
   switch d:=target.(type){
   case *localAudioStore:id="local:"+d.id
-  case *dogeStore:id="remote:"+hashHex([]byte(d.bucket+"\n"+d.prefix+"\n"+d.physical+"\n"+d.region))
+  case *dogeStore:
+   // Doge's STS physical bucket/endpoint is populated and refreshed under
+   // its own lock. Use stable configured identity, not mutable credentials.
+   configured:=d.bucket+"\n"+d.prefix+"\n"+d.region
+   if d.region!=""{configured+="\n"+d.endpoint}
+   id="remote:"+hashHex([]byte(configured))
   default:return errors.New("unsupported image storage backend")
   }
   for _,v:=range out{if v.id==id{return errors.New("duplicate image storage destination")}}
