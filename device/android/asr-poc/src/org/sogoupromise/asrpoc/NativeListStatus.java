@@ -19,8 +19,10 @@ final class NativeListStatus {
     private static final WeakHashMap<View,Row> rows=new WeakHashMap<>();
     private static final ThreadLocal<Binding> binding=new ThreadLocal<>();
     private static WeakReference<View> listRoot=new WeakReference<>(null);
-    private static boolean visible,reading,dirty;
-    private static Method getView,getContentTextView,sessionId,recognizePath,inTrash,sessionType;
+    private static boolean visible,reading,dirty,cloudReading;
+    private static int cloudCursor;
+    private static long cloudLast;
+    private static Method getView,getContentTextView,getTitleTextView,sessionId,recognizePath,inTrash,sessionType;
     private static final Map<String,Cached> finished=new LinkedHashMap<String,Cached>(32,0.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,Cached> e){return size()>128;}
     };
@@ -49,17 +51,37 @@ final class NativeListStatus {
     }
     private static final class Row{
         final WeakReference<View> view;
-        final WeakReference<TextView> label;
+        final WeakReference<TextView> label,title;
         final String id,path;
-        CharSequence original;
-        String applied;
-        Row(View v,TextView l,String i,String p){view=new WeakReference<>(v);label=new WeakReference<>(l);id=i;path=p;original=l.getText();}
-        void restore(){
+        CharSequence original,originalTitle;
+        final int originalLines;
+        final android.text.TextUtils.TruncateAt originalEllipsize;
+        final boolean localPreview;
+        String applied,appliedTitle;
+        boolean cloudOverview;
+        Row(View v,TextView l,TextView t,String i,String p,boolean local){
+            view=new WeakReference<>(v);label=new WeakReference<>(l);title=new WeakReference<>(t);
+            id=i;path=p;original=l.getText();originalTitle=t.getText();localPreview=local;
+            originalLines=l.getMaxLines();originalEllipsize=l.getEllipsize();
+            l.setMaxLines(2);l.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        }
+        void restoreContent(){
             TextView t=label.get();
             if(t!=null&&applied!=null&&applied.contentEquals(t.getText()))t.setText(original);
-            applied=null;
+            applied=null;cloudOverview=false;
+        }
+        void restoreTitle(){
+            TextView t=title.get();
+            if(t!=null&&appliedTitle!=null&&appliedTitle.contentEquals(t.getText()))t.setText(originalTitle);
+            appliedTitle=null;
+        }
+        void restore(){
+            restoreContent();restoreTitle();
+            TextView t=label.get();
+            if(t!=null){t.setMaxLines(originalLines);t.setEllipsize(originalEllipsize);}
         }
     }
+    private static final Runnable CLOUD_REFRESH=()->refreshCloud();
     private static final Runnable REFRESH=()->refresh();
     private static void log(String s){
         try{XposedBridge.class.getMethod("log",String.class).invoke(null,"SogouASRProbe "+s);}
@@ -74,7 +96,7 @@ final class NativeListStatus {
         Class<?> c4=Class.forName(a.getName()+"$onBindViewHolder$4",false,cl);
         Class<?> c5=Class.forName(a.getName()+"$onBindViewHolder$5",false,cl);
         Class<?> c6=Class.forName(a.getName()+"$onBindViewHolder$6",false,cl);
-        getView=h.getMethod("getView");getContentTextView=h.getMethod("getContentTextView");
+        getView=h.getMethod("getView");getContentTextView=h.getMethod("getContentTextView");getTitleTextView=h.getMethod("getTitleTextView");
         sessionId=s.getMethod("getSessionId");recognizePath=s.getMethod("getRecognizePath");
         inTrash=s.getMethod("getInTrash");sessionType=s.getMethod("getSessionType");
         Constructor<?> k4=c4.getDeclaredConstructor(a,s);
@@ -120,8 +142,10 @@ final class NativeListStatus {
                     View v=(View)getView.invoke(b.holder);
                     TextView target=(TextView)getContentTextView.invoke(b.holder);
                     if(target==null||target.getId()!=CONTENT||v.findViewById(CONTENT)!=target)return;
-                    if(!isUntrans(target,v.getResources().getString(UNTRANS)))return;
-                    Row row=new Row(v,target,Long.toString(id),(String)raw);rows.put(v,row);
+                    TextView title=(TextView)getTitleTextView.invoke(b.holder);
+                    if(title==null||title==target||!belongs(title,v))return;
+                    boolean local=isUntrans(target,v.getResources().getString(UNTRANS));
+                    Row row=new Row(v,target,title,Long.toString(id),(String)raw,local);rows.put(v,row);
                     if(!v.isAttachedToWindow())v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
                         @Override public void onViewAttachedToWindow(View view){
                             view.removeOnAttachStateChangeListener(this);
@@ -144,11 +168,11 @@ final class NativeListStatus {
             @Override protected void afterHookedMethod(MethodHookParam p){visible=true;changed();}
         });
         XposedBridge.hookMethod(pause,new XC_MethodHook(){
-            @Override protected void beforeHookedMethod(MethodHookParam p){visible=false;MAIN.removeCallbacks(REFRESH);}
+            @Override protected void beforeHookedMethod(MethodHookParam p){visible=false;MAIN.removeCallbacks(REFRESH);MAIN.removeCallbacks(CLOUD_REFRESH);}
         });
         XposedBridge.hookMethod(destroy,new XC_MethodHook(){
             @Override protected void beforeHookedMethod(MethodHookParam p){
-                visible=false;listRoot.clear();rows.clear();MAIN.removeCallbacks(REFRESH);
+                visible=false;listRoot.clear();for(Row row:rows.values())row.restore();rows.clear();MAIN.removeCallbacks(REFRESH);MAIN.removeCallbacks(CLOUD_REFRESH);cloudLast=0;
             }
         });
         log("v0.17.2 native list hook installed");
@@ -161,6 +185,7 @@ final class NativeListStatus {
     static void changed(){
         if(Looper.myLooper()!=Looper.getMainLooper()){MAIN.post(()->changed());return;}
         dirty=true;
+        scheduleCloud();
         if(visible&&!reading){
             MAIN.removeCallbacks(REFRESH);MAIN.postDelayed(REFRESH,300);
         }
@@ -182,7 +207,7 @@ final class NativeListStatus {
         ArrayList<Row> batch=new ArrayList<>();
         for(Row row:rows.values()){
             View v=row.view.get();TextView label=row.label.get();
-            if(v!=null&&label!=null&&v.isShown()&&v.isAttachedToWindow()&&belongs(v,root))batch.add(row);
+            if(row.localPreview&&v!=null&&label!=null&&v.isShown()&&v.isAttachedToWindow()&&belongs(v,root))batch.add(row);
         }
         if(batch.isEmpty())return;
         reading=true;Context app=root.getContext().getApplicationContext();
@@ -209,8 +234,9 @@ final class NativeListStatus {
                     for(Row row:batch){
                         View v=row.view.get();TextView t=row.label.get();
                         if(v==null||t==null||rows.get(v)!=row||!belongs(v,current)||!v.isShown())continue;
+                        if(row.cloudOverview)continue;
                         Preview value=updates.get(row);
-                        if(value==null){row.restore();continue;}
+                        if(value==null){row.restoreContent();continue;}
                         if(row.applied==null){
                             if(!isUntrans(t,t.getResources().getString(UNTRANS)))continue;
                             row.original=t.getText();
@@ -228,6 +254,78 @@ final class NativeListStatus {
                 }finally{reading=false;if(dirty)changed();}
             });
         },"SogouListStatus");
+        worker.setPriority(Thread.MIN_PRIORITY);worker.start();
+    }
+    private static void scheduleCloud(){
+        if(!visible||cloudReading)return;
+        MAIN.removeCallbacks(CLOUD_REFRESH);
+        long delay=Math.max(500,15000-(SystemClock.elapsedRealtime()-cloudLast));
+        MAIN.postDelayed(CLOUD_REFRESH,delay);
+    }
+    // Separate, bounded worker: no waiting for HTTPS on the local status
+    // path and no requests for off-screen rows. All UI writes are rechecked
+    // against the original holder binding on the main looper.
+    private static void refreshCloud(){
+        View root=listRoot.get();
+        if(cloudReading||!active(root))return;
+        ArrayList<Row> visibleRows=new ArrayList<>();
+        for(Row row:rows.values()){
+            View v=row.view.get();
+            if(v!=null&&v.isShown()&&v.isAttachedToWindow()&&belongs(v,root))visibleRows.add(row);
+        }
+        if(visibleRows.isEmpty())return;
+        // Stable ordering by session identity for fair rotation.
+        visibleRows.sort((a,b)->a.id.compareTo(b.id));
+        int count=Math.min(3,visibleRows.size()),start=Math.floorMod(cloudCursor,visibleRows.size());
+        cloudCursor=(start+count)%visibleRows.size();
+        ArrayList<Row> batch=new ArrayList<>();
+        for(int i=0;i<count;i++)batch.add(visibleRows.get((start+i)%visibleRows.size()));
+        cloudReading=true;cloudLast=SystemClock.elapsedRealtime();
+        Context app=root.getContext().getApplicationContext();
+        Thread worker=new Thread(()->{
+            Map<Row,JSONObject> results=new IdentityHashMap<>();
+            try{
+                Map<String,HistoryImport.Entry> entries=new HashMap<>();
+                for(HistoryImport.Entry e:HistoryImport.catalog(app))entries.put(e.id,e);
+                for(Row row:batch){
+                    HistoryImport.Entry e=entries.get(row.id);
+                    if(e==null||!new File(row.path).getCanonicalPath().equals(e.path))continue;
+                    try{results.put(row,NativeCloudContent.request("list",e,null,0));}
+                    catch(Exception ignored){}
+                }
+            }catch(Exception ignored){}
+            MAIN.post(()->{
+                try{
+                    if(listRoot.get()!=root||!active(root))return;
+                    for(Row row:batch){
+                        View v=row.view.get();TextView t=row.label.get(),title=row.title.get();
+                        if(v==null||t==null||title==null||rows.get(v)!=row||!belongs(v,root)||!v.isShown())continue;
+                        JSONObject value=results.get(row);
+                        if(value==null){
+                            // Do not leave stale cloud title/overview after
+                            // the binding becomes unavailable. Local data stays.
+                            boolean had=row.cloudOverview;
+                            if(had)row.restoreContent();
+                            row.restoreTitle();
+                            if(had&&row.localPreview)changed();
+                            continue;
+                        }
+                        String name=value.optString("title").trim();
+                        if(!name.isEmpty()){
+                            if(row.appliedTitle==null||!row.appliedTitle.contentEquals(title.getText()))row.originalTitle=title.getText();
+                            if(!name.contentEquals(title.getText()))title.setText(name);
+                            row.appliedTitle=name;
+                        }
+                        String overview=value.optString("overview").trim();
+                        if("done".equals(value.optString("summary_state"))&&!overview.isEmpty()){
+                            if(row.applied==null||!row.applied.contentEquals(t.getText()))row.original=t.getText();
+                            if(!overview.contentEquals(t.getText()))t.setText(overview);
+                            row.applied=overview;row.cloudOverview=true;
+                        }else if(row.cloudOverview){row.restoreContent();if(row.localPreview)changed();}
+                    }
+                }finally{cloudReading=false;scheduleCloud();}
+            });
+        },"SogouNativeListCloud");
         worker.setPriority(Thread.MIN_PRIORITY);worker.start();
     }
     private static Preview resolve(File queue,HistoryImport.Entry e,JSONObject agent)throws Exception{
