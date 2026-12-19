@@ -155,7 +155,7 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/admin/records/transcript":
 		p.api.transcript(w, r)
 	case "/v1/admin/images/record", "/v3/device/images/record":
-		p.api.recordingImages(w,r)
+		p.api.recordingImages(w, r)
 	case "/v1/admin/images/list", "/v1/admin/images/detail", "/v1/admin/images/original":
 		p.api.imageLibrary(w, r)
 	case "/v1/admin/images/delete", "/v1/admin/images/retry":

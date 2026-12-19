@@ -742,8 +742,12 @@ func (s *store) cleanupRecord(device, record string) error {
 		return nil
 	}
 	var imagePending int
-	if e:=s.db.QueryRow("SELECT count(*) FROM image_record_links i JOIN image_documents d USING(device_id,document_id) WHERE i.device_id=? AND i.record_id=? AND d.state<>'deleted'",device,record).Scan(&imagePending);e!=nil{return e}
-	if imagePending>0{return nil}
+	if e := s.db.QueryRow("SELECT count(*) FROM image_record_links i JOIN image_documents d USING(device_id,document_id) WHERE i.device_id=? AND i.record_id=? AND d.state<>'deleted'", device, record).Scan(&imagePending); e != nil {
+		return e
+	}
+	if imagePending > 0 {
+		return nil
+	}
 	remotePending, err := s.remoteCleanupPending(device, record)
 	if err != nil {
 		return err
