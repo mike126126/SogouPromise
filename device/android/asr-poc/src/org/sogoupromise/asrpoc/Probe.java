@@ -236,6 +236,8 @@ public final class Probe implements IXposedHookLoadPackage {
                 }catch(Throwable e){diagnostic("History UI hook unavailable: "+e);}
                 try{NativeListStatus.install(p.classLoader);}
                 catch(Throwable e){diagnostic("Native list status hook unavailable: "+e);}
+                try{NativeProfileUi.install(p.classLoader);}
+                catch(Throwable e){diagnostic("Native profile UI unavailable: "+e);}
                 try{NativePairUi.install(p.classLoader);}
                 catch(Throwable e){diagnostic("Native pairing page unavailable: "+e);}
                 try{BlockDiagnostics.install(p.classLoader);diagnostic("v0.18.3 passive OEM watchdog capture installed");}
