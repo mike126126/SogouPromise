@@ -124,7 +124,8 @@ public final class Probe implements IXposedHookLoadPackage {
                     if(CloudSpool.enabled()){
                         PowerPolicy.Lease power=new PowerPolicy.Lease(app);
                         try{cloudPending=CloudSpool.reconcileAuto(app,queue,()->{guard.check();power.check();});
-                            if(!cloudPending)cloudPending=NativeRecordingImages.reconcile(app,()->{guard.check();power.check();});}
+                            if(!cloudPending)cloudPending=NativeRecordingImages.reconcile(app,()->{guard.check();power.check();});
+                            if(!cloudPending)cloudPending=NativeAudioCompanion.reconcile(app,()->{guard.check();power.check();});}
                         catch(Exception deferred){diagnostic("Automatic spool deferred: "+deferred.getClass().getSimpleName());cloudPending=true;}
                         finally{if(!power.release()){unsafeEngine=true;throw new IOException("Spool wake lock release failed");}}
                         try{if(CloudUpload.attemptAuto(app,guard::check))cloudPending=true;}

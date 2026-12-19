@@ -196,6 +196,7 @@ func serve()error{
  if cloud!=nil{
   content,err:=startContent(cloud);if err!=nil{log.Print("Device content listener unavailable")}else{defer content.Close()}
   images,err:=startImages(cloud);if err!=nil{log.Print("Image listener unavailable")}else{defer images.Close()}
+  companions,err:=startCompanions(cloud);if err!=nil{log.Print("Companion listener unavailable")}else{defer companions.Close()}
   candidate:=&syncRunner{dir:stateDir,cloud:cloud}
   listener,err:=candidate.start();if err!=nil{log.Print("Sync runner unavailable")}else{runner=candidate;defer listener.Close()}
   q,err:=openAutoQueue(stateDir);if err!=nil{log.Print("Automatic sync queue unavailable")}else{

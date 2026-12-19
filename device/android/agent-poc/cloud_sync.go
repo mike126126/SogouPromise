@@ -95,6 +95,9 @@ func checkSyncReply(reply syncReply,id syncAudio)error{
  return nil
 }
 func(t *syncTransport) upload(ctx context.Context,m syncRegistration,f *os.File,guard func()error,originalName ...string)(syncReply,error){
+ return t.uploadMode(ctx,m,f,guard,false,originalName...)
+}
+func(t *syncTransport) uploadMode(ctx context.Context,m syncRegistration,f *os.File,guard func()error,companion bool,originalName ...string)(syncReply,error){
  var reply syncReply
  // The caller must provide a private, immutable spooled file and a guard
  // which can cancel when recording/power/binding state changes.
@@ -110,8 +113,12 @@ func(t *syncTransport) upload(ctx context.Context,m syncRegistration,f *os.File,
  if hex.EncodeToString(h.Sum(nil))!=m.SHA{return reply,errors.New("spool digest mismatch")}
  if e=guard();e!=nil{return reply,e}
  // No legacy registration fallback. A 404 or conflict stops this attempt.
- if e=t.register(ctx,m);e!=nil{return reply,e}
  id:=syncAudio{1,m.Device,m.Record,m.Format,m.Size,m.SHA}
+ if companion{
+  var plan companionPlan
+  if e=t.json(ctx,"/v3/android/companion",id,&plan,nil);e!=nil{return reply,e}
+  if plan.Record!=m.Record||plan.Wanted!=m.Format||plan.Primary==m.Format{return reply,errors.New("companion admission mismatch")}
+ }else if e=t.register(ctx,m);e!=nil{return reply,e}
  if e=guard();e!=nil{return reply,e}
  headers:=map[string]string{};if len(originalName)>0&&originalName[0]!=""{headers["X-Sogou-Original-Filename"]=url.QueryEscape(originalName[0])}
  if e=t.json(ctx,"/v1/uploads/status",id,&reply,headers);e!=nil{return reply,e}
