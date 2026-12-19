@@ -44,7 +44,7 @@ assert b['pair']['bound'] and b['pair']['state']=='bound'
 assert a['sync']['phase'] in ('enabled','disabled')
 print("PASS: existing E2 Agent and binding verified")
 PY
-adb shell -n dumpsys package org.sogoupromise.asrpoc | grep -E 'versionName=0\.19\.[3-8]-poc'
+adb shell -n dumpsys package org.sogoupromise.asrpoc | grep -E 'versionName=0\.19\.[3-9]-poc'
 OLDAPK="$(adb shell -n pm path org.sogoupromise.asrpoc | tr -d '\r' | sed -n 's/^package://p' | head -n1)"
 [[ "$OLDAPK" =~ ^/data/app/[a-zA-Z0-9._/+=-]+/base\.apk$ ]]
 echo "Stop recording; do not create new recordings during this upgrade."
@@ -60,7 +60,7 @@ adb push "$HERE/SogouPromise-Agent-Magisk.zip" "$STAGE"
 remote "magisk --install-module $STAGE"
 remote "rm -f $STAGE"
 adb install -r "$HERE/SogouPromise-ASR-Probe.apk"
-adb shell -n dumpsys package org.sogoupromise.asrpoc | grep -F 'versionName=0.19.9-poc'
+adb shell -n dumpsys package org.sogoupromise.asrpoc | grep -F 'versionName=0.19.10-poc'
 check_idle
 adb reboot
 adb wait-for-device
@@ -73,7 +73,7 @@ for i in $(seq 1 60); do
  if remote "$B status" >"$T/new.json" 2>/dev/null; then break; fi
  sleep 2
 done
-remote "grep -Fx version=0.19.9-poc $M/module.prop"
+remote "grep -Fx version=0.19.10-poc $M/module.prop"
 remote "$B pair_status" >"$T/newpair.json"
 remote "$B sync_auto_status" >"$T/newauto.json"
 python3 - "$T" <<'PY'

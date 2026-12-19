@@ -6,10 +6,14 @@ import android.net.LocalSocketAddress;
 import android.os.SystemClock;
 import org.json.JSONObject;
 import java.io.*;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.regex.*;
 
 /** The live OEM process supplies a short recording/power permit throughout every network operation. */
 final class CloudUpload {
+    private static final Set<String> reportedNames=new HashSet<>();
+    private static long nextNameReport=0;
     private static final Pattern DATE=Pattern.compile("/(\\d{4}\\.\\d{2})/(\\d{2}\\.\\d{2})/(\\d{8})_(\\d{6})_[^/]+\\.[wW][aA][vV]$");
     static boolean attempt(Context app,AutoDispatch.Guard guard)throws Exception{
         File dir=AutoDispatch.privateDir(app);
@@ -41,6 +45,20 @@ final class CloudUpload {
             attemptEntry(app,entry,state.getString("record_id"),guard,"org.sogoupromise.agent.upload.v193");
             return true; // Reconcile again for the next record or pending retry.
         }
+        // Only when the normal queue is idle. Reuse the guarded permit and
+        // exact OEM catalog fingerprint, but never reopen a completed upload.
+        if(!pending&&SystemClock.elapsedRealtime()>=nextNameReport){
+            nextNameReport=SystemClock.elapsedRealtime()+30000L;
+            for(HistoryImport.Entry entry:CloudSpool.autoEntries(app)){
+                guard.check();String id=CloudSpool.recordId(entry);
+                if(reportedNames.contains(id))continue;
+                JSONObject state=CloudSpool.autoStatus(entry);
+                if(!"done".equals(state.optString("phase"))||!id.equals(state.optString("record_id")))continue;
+                boolean retry=attemptEntry(app,entry,id,guard,"org.sogoupromise.agent.upload.v193");
+                if(!retry)reportedNames.add(id);
+                break;
+            }
+        }
         return pending;
     }
     private static boolean attemptEntry(Context app,HistoryImport.Entry entry,String record,AutoDispatch.Guard guard,String socket)throws Exception{
@@ -51,7 +69,7 @@ final class CloudUpload {
         String name=entry.title.replaceAll("[\\p{Cntrl}]"," ").trim();
         if(name.isEmpty())name=source.getName();
         while(name.getBytes("UTF-8").length>256)name=name.substring(0,name.offsetByCodePoints(name.length(),-1));
-        JSONObject start=new JSONObject().put("record_id",record).put("name",name).put("created",created);
+        JSONObject start=new JSONObject().put("record_id",record).put("name",name).put("created",created).put("original_filename",source.getName());
         PowerPolicy.Lease power=new PowerPolicy.Lease(app);
         try(LocalSocket s=new LocalSocket()){
             guard.check();power.check();

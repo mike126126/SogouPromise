@@ -77,7 +77,7 @@ func TestAuthorizedSyncPermitAndRecovery(t *testing.T){
   go func(){defer close(done);c,e:=l.AcceptUnix();if e==nil{defer c.Close();runner.permittedConnection(c)}}()
   c,e:=net.DialUnix("unix",nil,l.Addr().(*net.UnixAddr));if e!=nil{t.Fatal(e)}
   c.SetDeadline(time.Now().Add(6*time.Second))
-  if e=json.NewEncoder(c).Encode(syncStart{m.Record,"测试","2026-12-15 14:11:00"});e!=nil{t.Fatal(e)}
+  if e=json.NewEncoder(c).Encode(syncStart{m.Record,"测试","2026-12-15 14:11:00","20261215_141100_会议.wav"});e!=nil{t.Fatal(e)}
   return c,done
  }
  c,done:=connect();c.Close();<-done
@@ -169,7 +169,7 @@ func TestAutoRunnerPermitAndRecovery(t *testing.T){
   go func(){defer close(done);c,e:=l.AcceptUnix();if e==nil{defer c.Close();runner.permittedConnection(c)}}()
   c,e:=net.DialUnix("unix",nil,l.Addr().(*net.UnixAddr));if e!=nil{t.Fatal(e)}
   c.SetDeadline(time.Now().Add(6*time.Second))
-  if e=json.NewEncoder(c).Encode(syncStart{m.Record,"测试","2026-12-15 14:11:00"});e!=nil{t.Fatal(e)}
+  if e=json.NewEncoder(c).Encode(syncStart{m.Record,"测试","2026-12-15 14:11:00","20261215_141100_会议.wav"});e!=nil{t.Fatal(e)}
   return c,done
  }
  c,done:=connect();c.Close();<-done

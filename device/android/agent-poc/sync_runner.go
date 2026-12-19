@@ -23,6 +23,7 @@ type syncProgress struct{
  Phase string `json:"phase"`
  Attempts int `json:"attempts"`
  Name string `json:"name,omitempty"`
+ OriginalFilename string `json:"original_filename,omitempty"`
  Created string `json:"created,omitempty"`
  Error string `json:"error,omitempty"`
  Receipt string `json:"receipt,omitempty"`
@@ -32,6 +33,7 @@ type syncStart struct{
  Record string `json:"record_id"`
  Name string `json:"name"`
  Created string `json:"created"`
+ OriginalFilename string `json:"original_filename,omitempty"`
 }
 type syncRunner struct{
  mu sync.Mutex
@@ -131,14 +133,19 @@ func(r *syncRunner) permittedConnection(c *net.UnixConn){
  d:=json.NewDecoder(strings.NewReader(string(raw)));d.DisallowUnknownFields()
  if d.Decode(&in)!=nil||d.Decode(new(any))!=io.EOF||!validHex(in.Record,32)||len(in.Name)<1||len(in.Name)>256||!utf8.ValidString(in.Name)||strings.ContainsAny(in.Name,"\x00\r\n"){return}
  if _,e=time.Parse("2006-01-02 15:04:05",in.Created);e!=nil{return}
+ if in.OriginalFilename!=""&&!validAndroidOriginalName(in.OriginalFilename){in.OriginalFilename=""}
  r.mu.Lock()
  p,e:=r.readFor(in.Record)
- if e!=nil||r.broken||r.active||p.Record!=in.Record||(p.Phase!="armed"&&p.Phase!="retry")||(r.auto==nil&&p.Attempts>=12)||(r.auto!=nil&&p.NextAttempt>time.Now().Unix()){r.mu.Unlock();return}
+ completedName:=e==nil&&r.auto!=nil&&p.Phase=="done"&&in.OriginalFilename!=""&&p.Created==in.Created
+ if e!=nil||r.broken||r.active||p.Record!=in.Record||(!completedName&&p.Phase!="armed"&&p.Phase!="retry")||(!completedName&&r.auto==nil&&p.Attempts>=12)||(!completedName&&r.auto!=nil&&p.NextAttempt>time.Now().Unix()){r.mu.Unlock();return}
  m,e:=r.readyFor(in.Record);if e!=nil||m.Record!=p.Record{r.mu.Unlock();return}
- if p.Created==""{p.Created=in.Created;p.Name=in.Name}else if p.Created!=in.Created{r.mu.Unlock();return}
- if p.Attempts<12{p.Attempts++};p.Phase="retry";p.Error="interrupted"
- if r.auto!=nil{shift:=p.Attempts-1;if shift>7{shift=7};p.NextAttempt=time.Now().Add(time.Duration(5*(1<<shift))*time.Second).Unix()}
- if e=r.saveFor(p);e!=nil{r.mu.Unlock();return}
+ if !completedName{
+  if p.Created==""{p.Created=in.Created;p.Name=in.Name}else if p.Created!=in.Created{r.mu.Unlock();return}
+  if p.OriginalFilename==""{p.OriginalFilename=in.OriginalFilename}
+  if p.Attempts<12{p.Attempts++};p.Phase="retry";p.Error="interrupted"
+  if r.auto!=nil{shift:=p.Attempts-1;if shift>7{shift=7};p.NextAttempt=time.Now().Add(time.Duration(5*(1<<shift))*time.Second).Unix()}
+  if e=r.saveFor(p);e!=nil{r.mu.Unlock();return}
+ }
  r.active=true;r.activeRecord=in.Record;r.mu.Unlock()
  defer func(){r.mu.Lock();r.active=false;r.activeRecord="";r.mu.Unlock()}()
  // Wait for first live recording/power permit before any network request.
@@ -158,6 +165,12 @@ func(r *syncRunner) permittedConnection(c *net.UnixConn){
  }
  done:=make(chan byte,1)
  go func(){
+  if completedName{
+   name:=in.OriginalFilename;if p.OriginalFilename!=""{name=p.OriginalFilename}
+   t,err:=newSyncTransport(r.cloud.client,binding)
+   if err==nil{err=guard()};if err==nil{err=t.reportOriginalName(ctx,syncAudio{1,m.Device,m.Record,"wav",m.Offer.Size,m.Offer.SHA},name)}
+   if err==nil&&guard()==nil{done<-1}else{done<-2};return
+  }
   root:=filepath.Join(r.dir,"sync-spool-v19","ready");if r.auto!=nil{root=r.auto.recordDir(m.Record)}
   receipt,err:=r.uploadFrom(ctx,root,m,p,binding,guard)
   r.mu.Lock();defer r.mu.Unlock()
@@ -193,7 +206,13 @@ func(r *syncRunner) uploadFrom(ctx context.Context,root string,m spoolManifest,p
  if e=t.json(ctx,"/v2/device/identity",map[string]string{"device_id":m.Device,"model":"E2"},&model,nil);e!=nil{return "",e}
  if model["model"]!="E2"||model["device_id"]!=m.Device{return "",errors.New("model confirmation failed")}
  meta:=syncRegistration{m.Device,m.Record,1,p.Created,p.Name,"local","wav",m.Offer.Size,m.Offer.SHA}
- ack,e:=t.upload(ctx,meta,f,guard);if e!=nil{return "",e}
+ ack,e:=t.upload(ctx,meta,f,guard,p.OriginalFilename);if e!=nil{return "",e}
  if e=t.submitLocal(ctx,meta,ack,string(raw),nil,guard);e!=nil{return "",e}
  return ack.Receipt,nil
+}
+
+func validAndroidOriginalName(name string)bool{
+ if len(name)==0||len(name)>255||!utf8.ValidString(name)||strings.TrimSpace(name)!=name||strings.HasPrefix(name,".")||strings.ContainsAny(name,"/\\\x00\r\n")||!strings.HasSuffix(strings.ToLower(name),".wav")||len(name)<=4{return false}
+ for _,r:=range name{if r<32||r>=127&&r<=159{return false}}
+ return true
 }

@@ -12,6 +12,7 @@ import (
  "fmt"
  "io"
  "net/http"
+ "net/url"
  "os"
  "strconv"
  "strings"
@@ -93,7 +94,7 @@ func checkSyncReply(reply syncReply,id syncAudio)error{
  }else if reply.Receipt!=""{return errors.New("unverified receipt")}
  return nil
 }
-func(t *syncTransport) upload(ctx context.Context,m syncRegistration,f *os.File,guard func()error)(syncReply,error){
+func(t *syncTransport) upload(ctx context.Context,m syncRegistration,f *os.File,guard func()error,originalName ...string)(syncReply,error){
  var reply syncReply
  // The caller must provide a private, immutable spooled file and a guard
  // which can cancel when recording/power/binding state changes.
@@ -112,7 +113,8 @@ func(t *syncTransport) upload(ctx context.Context,m syncRegistration,f *os.File,
  if e=t.register(ctx,m);e!=nil{return reply,e}
  id:=syncAudio{1,m.Device,m.Record,m.Format,m.Size,m.SHA}
  if e=guard();e!=nil{return reply,e}
- if e=t.json(ctx,"/v1/uploads/status",id,&reply,nil);e!=nil{return reply,e}
+ headers:=map[string]string{};if len(originalName)>0&&originalName[0]!=""{headers["X-Sogou-Original-Filename"]=url.QueryEscape(originalName[0])}
+ if e=t.json(ctx,"/v1/uploads/status",id,&reply,headers);e!=nil{return reply,e}
  if e=checkSyncReply(reply,id);e!=nil{return reply,e}
  if reply.Verified{return reply,nil}
  for reply.Offset<id.Size{
@@ -147,3 +149,12 @@ func(t *syncTransport) submitLocal(ctx context.Context,m syncRegistration,receip
  if ack["record_id"]!=m.Record||ack["transcript_sha256"]!=digest(raw){return errors.New("transcript receipt mismatch")}
  return nil
 }
+
+ // Backfill metadata for a completed receipt only. The server validates
+ // the immutable digest and the existing upload; never sends audio again.
+ func(t *syncTransport) reportOriginalName(ctx context.Context,id syncAudio,name string)error{
+  if !validAndroidOriginalName(name){return errors.New("invalid original filename")}
+  var reply struct{Saved bool `json:"saved"`}
+  if e:=t.json(ctx,"/v3/device/library/original-name",id,&reply,map[string]string{"X-Sogou-Original-Filename":url.QueryEscape(name)});e!=nil{return e}
+  if !reply.Saved{return errors.New("original filename not confirmed")};return nil
+ }

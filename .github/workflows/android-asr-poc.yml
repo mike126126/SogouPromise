@@ -78,7 +78,7 @@ jobs:
           "$BT/d8" --min-api 27 --lib "$PLATFORM" --classpath xposed-compile-only.jar --output dex probe.jar
           cat > AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-              package="org.sogoupromise.asrpoc" android:versionCode="33" android:versionName="0.19.9-poc">
+              package="org.sogoupromise.asrpoc" android:versionCode="34" android:versionName="0.19.10-poc">
               <uses-sdk android:minSdkVersion="27" android:targetSdkVersion="27"/>
               <application android:label="SogouPromise ASR Probe" android:allowBackup="false" android:hasCode="true">
                   <meta-data android:name="xposedmodule" android:value="true"/>
@@ -174,7 +174,7 @@ jobs:
           java -cp "$T" org.sogoupromise.asrpoc.LiveLanguageTest
       - uses: actions/upload-artifact@v4
         with:
-          name: SogouPromise-E2-v0.19.9-Sync-Recovery-Preview
+          name: SogouPromise-E2-v0.19.10-Original-Filename-Preview
           path: asr-output/
           if-no-files-found: error
           retention-days: 14
