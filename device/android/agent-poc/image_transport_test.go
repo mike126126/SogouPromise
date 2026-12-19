@@ -18,6 +18,9 @@ func TestDocumentTransportOriginalAndScope(t *testing.T){
    if r.Method!="POST"||json.NewDecoder(r.Body).Decode(&m)!=nil||!m.Extract||m.Device!=dev||m.Document!=doc||len(m.Pages)!=1||m.Pages[0]!=page{t.Error("register manifest")}
   case "/v3/device/images/page":
    raw,e:=io.ReadAll(r.Body);if e!=nil||r.Method!="PUT"||r.Header.Get("Content-Type")!="image/jpeg"||r.ContentLength!=page.Size||r.URL.Query().Get("ordinal")!="0"||!bytes.Equal(raw,data){t.Error("original transfer")}
+  case "/v3/device/images/delete":
+   if r.Method!="POST"||r.URL.Query().Get("confirm")!="cloud"{t.Error("delete must be explicit")}
+   _=json.NewEncoder(w).Encode(imageResult{Document:doc,State:"deleted",Stored:[]int{}});return
   default:t.Error("unexpected route")
   }
   _=json.NewEncoder(w).Encode(imageResult{Document:doc,State:"stored",Stored:[]int{0},Processing:"queued"})
@@ -28,4 +31,5 @@ func TestDocumentTransportOriginalAndScope(t *testing.T){
  if _,e=tr.image(context.Background(),register,nil);e!=nil{t.Fatal(e)}
  if _,e=tr.image(context.Background(),imageRequest{Op:"page",Document:doc,Binding:strings.Repeat("a",64),Page:&page},bytes.NewReader(data));e!=nil{t.Fatal(e)}
  if _,e=tr.image(context.Background(),imageRequest{Op:"delete",Document:doc},nil);e==nil{t.Fatal("unreviewed destructive op accepted")}
+ deleted,e:=tr.image(context.Background(),imageRequest{Op:"delete_cloud",Document:doc},nil);if e!=nil||deleted.State!="deleted"{t.Fatal(deleted,e)}
 }

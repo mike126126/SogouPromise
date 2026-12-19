@@ -79,7 +79,7 @@ func(r imageRequest)valid()bool{
   }
   return total<=128<<20
  case "page":return r.Binding!=""&&r.Page!=nil&&r.Page.valid()&&r.Title==""&&len(r.Pages)==0
- case "status","detail","retry":return r.Page==nil&&r.Title==""&&len(r.Pages)==0
+ case "status","detail","retry","delete_cloud":return r.Page==nil&&r.Title==""&&len(r.Pages)==0
  }
  return false
 }
@@ -106,8 +106,10 @@ func(t *syncTransport) image(ctx context.Context,in imageRequest,original io.Rea
   if original==nil{return result,errors.New("missing original image")}
   q.Set("ordinal",strconv.Itoa(in.Page.Ordinal));method="PUT";body=original;n=in.Page.Size;ctype="image/jpeg"
  case "retry":method="POST"
+ case "delete_cloud":method="POST";q.Set("confirm","cloud")
  }
- req,e:=http.NewRequestWithContext(ctx,method,t.binding.Origin+"/v3/device/images/"+in.Op+"?"+q.Encode(),body)
+ route:=in.Op;if route=="delete_cloud"{route="delete"}
+ req,e:=http.NewRequestWithContext(ctx,method,t.binding.Origin+"/v3/device/images/"+route+"?"+q.Encode(),body)
  if e!=nil{return result,e}
  req.Header.Set("Authorization","Bearer "+t.binding.Token)
  req.Header.Set("Content-Type",ctype);req.ContentLength=n

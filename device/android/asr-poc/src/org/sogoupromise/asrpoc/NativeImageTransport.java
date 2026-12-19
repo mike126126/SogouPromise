@@ -59,6 +59,9 @@ final class NativeImageTransport {
     static JSONObject detail(String groupId,boolean full,AutoDispatch.Guard guard)throws Exception{
         return call(request(full?"detail":"status",documentId(groupId),null),null,guard).getJSONObject("result");
     }
+    static JSONObject deleteCloud(String groupId,AutoDispatch.Guard guard)throws Exception{
+        return call(request("delete_cloud",documentId(groupId),null),null,guard).getJSONObject("result");
+    }
     static JSONObject retry(String groupId,AutoDispatch.Guard guard)throws Exception{
         return call(request("retry",documentId(groupId),null),null,guard).getJSONObject("result");
     }
