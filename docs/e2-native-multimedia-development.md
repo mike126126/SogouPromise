@@ -16,3 +16,11 @@ On the connected E2 with recording stopped, run:
     python3 device/android/tools/e2-native-audit.py --saved --metadata > ~/Desktop/E2-native-audit.txt
 
 Only share the text report; no APK, database or personal media is required. Reuses the previously extracted Research and Code ZIPs in Downloads. The API 27 VDEX 010 contains four standard DEX files; the system APK itself may be DEX-stripped. APKs are inspected locally in a temporary directory and not uploaded. The database audit requests only schema using sqlite3 -readonly. A missing schema is reported, not silently replaced by a writable query.
+
+## OEM audit results
+
+Firmware version 1.0.2021-01-27-1146, versionCode 15; four VDEX files inspected. Media path verified as /storage/emulated/0/YYYY.MM/MM.DD, using _doc.jpg and _rec.jpg together. The schema-only sqlite3 command was unavailable.
+
+Native detail has RecordDetailAdapter.setData, TYPE_PIC, RecordDetailModel.getParagraph, RecordDetailFragment.markChangeGetParagraph, and fullTextParagraphs/picList. PicGroup exposes groupId/sessionId/picNums; PicInfo exposes groupId/picId/picPath/markTime. PicInfoDao.getPicListInternal and PicGroupDao.getGroupBySessionIdInternal are confirmed signatures. The precise units and sentinel semantics of markTime and page ordering still require verification; do not infer them from filenames.
+
+Experimental native projection replaces the old ScrollView fallback in the development branch. It uses only confirmed local ASR interval data; native paragraphs and picture assembly are triggered in-memory. Editing projected sentences is disabled through the native subtitle listener. Build success does not establish real-device rendering or safety of all native callbacks; do not release this build until both photo and non-photo details have been verified. Existing true native sentences are not overwritten.

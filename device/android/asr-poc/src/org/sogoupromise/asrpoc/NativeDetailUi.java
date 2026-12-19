@@ -34,6 +34,7 @@ final class NativeDetailUi {
         getSessionId=s.getMethod("getSessionId");getRecognizePath=s.getMethod("getRecognizePath");
         getInTrash=s.getMethod("getInTrash");getSessionType=s.getMethod("getSessionType");
         getSourceLanguage=s.getMethod("getSourceLanguage");getTargetLanguage=s.getMethod("getTargetLanguage");
+        try{NativeTranscriptProjection.install(cl);}catch(Throwable e){log("Native transcript ABI unavailable: "+e.getClass().getSimpleName());}
         Method created=f.getDeclaredMethod("onViewCreated",View.class,Bundle.class);
         Method refresh=f.getDeclaredMethod("refreshView"),show=f.getDeclaredMethod("showTransView");
         Method destroyed=f.getDeclaredMethod("onDestroyView");
@@ -71,7 +72,9 @@ final class NativeDetailUi {
     }
     private static final class State {
         final HistoryImport.Entry entry;final String phase,info,transcript;final int percent;
-        State(HistoryImport.Entry e,String p,String i,String t,int n){entry=e;phase=p;info=i;transcript=t;percent=n;}
+        final JSONObject report;
+        State(HistoryImport.Entry e,String p,String i,String t,int n){this(e,p,i,t,n,null);}
+        State(HistoryImport.Entry e,String p,String i,String t,int n,JSONObject r){entry=e;phase=p;info=i;transcript=t;percent=n;report=r;}
     }
     private static final class Controller {
         final Activity a;final ViewGroup root;final Object fragment;final Submit submit;
@@ -79,7 +82,7 @@ final class NativeDetailUi {
         final Handler handler=new Handler(Looper.getMainLooper());
         final String originalLabel;final CharSequence originalTips;
         boolean closed,reading,owned,preparing;long submittedAt;Key key;State state;
-        ScrollView transcriptView;TextView transcriptText;
+        boolean projecting;
         final Runnable tick=this::poll;
         Controller(Activity a,ViewGroup r,Object f,Submit s)throws Exception{
             this.a=a;root=r;fragment=f;submit=s;
@@ -131,8 +134,8 @@ final class NativeDetailUi {
             handler.postDelayed(tick,2000L);
             if(!live())return;
             try{
-                if(!canOwn()){removeTranscript();return;}
-                if(!owned)bind();
+                if(!canOwn()&&!NativeTranscriptProjection.isProjected(fragment))return;
+                if(!owned&&canOwn())bind();
                 Key now=current();
                 if(now==null){
                     key=null;state=null;preparing=false;removeTranscript();
@@ -194,7 +197,7 @@ final class NativeDetailUi {
             JSONObject r=HistoryImport.readJson(new File(j,"result.json"));
             if(r!=null){
                 if("all_segments_confirmed".equals(r.optString("status")))
-                    return new State(entry,"done","本地离线转写完成",r.optString("transcript"),100);
+                    return new State(entry,"done","本地离线转写完成",r.optString("transcript"),100,r);
                 return new State(entry,"failed","转写未完成 · 保留检查点","",0);
             }
             JSONObject p=HistoryImport.readJson(new File(j,"progress.json"));
@@ -234,33 +237,19 @@ final class NativeDetailUi {
             if("done".equals(phase))showTranscript();else removeTranscript();
         }
         void showTranscript(){
+            if(projecting)return;
             try{
-                // Never cover existing OEM sentences/paragraphs or the outline tab.
                 Object type=currentListType.get(fragment);
-                if(type!=null&&!"FullText".equals(str(type))){removeTranscript();return;}
-                Object sentences=sentenceList.get(fragment),paragraphs=fullTextParagraphs.get(fragment);
-                if((sentences!=null&&!empty(sentences))||(paragraphs!=null&&!empty(paragraphs))){
-                    removeTranscript();return;
+                if(type!=null&&!"FullText".equals(str(type)))return;
+                if(state==null||!"done".equals(state.phase)||state.entry==null||key==null)return;
+                projecting=true;
+                if(NativeTranscriptProjection.display(fragment,state.report,key.id,state.entry.duration)){
+                    marker("native-paragraph-preview.txt","session_id="+key.id+" projection_submitted");
                 }
-                if(state==null||!"done".equals(state.phase))return;
-                String content=state.transcript.isEmpty()?"未识别到文字":state.transcript;
-                if(transcriptView==null){
-                    Class<?> lpType=list.getLayoutParams().getClass();
-                    ViewGroup.LayoutParams lp=(ViewGroup.LayoutParams)lpType.getConstructor(int.class,int.class).newInstance(-1,0);
-                    lpType.getField("topToBottom").setInt(lp,TOP);lpType.getField("bottomToTop").setInt(lp,BOTTOM);
-                    lpType.getField("startToStart").setInt(lp,0);lpType.getField("endToEnd").setInt(lp,0);
-                    transcriptView=new ScrollView(a);transcriptView.setFillViewport(true);
-                    transcriptView.setBackgroundColor(0xff151515);
-                    transcriptText=new TextView(a);transcriptText.setTextColor(0xffe5e5e5);transcriptText.setTextSize(14);
-                    int pad=(int)(12*a.getResources().getDisplayMetrics().density+0.5f);
-                    transcriptText.setPadding(pad,pad,pad,pad);transcriptText.setLineSpacing(0,1.25f);
-                    transcriptView.addView(transcriptText,new ScrollView.LayoutParams(-1,-2));
-                    root.addView(transcriptView,lp);transcriptText.setText(content);
-                    marker("ready-v151-transcript.txt","session_id="+key.id+" pid="+android.os.Process.myPid());
-                }else if(!content.contentEquals(transcriptText.getText()))transcriptText.setText(content);
-            }catch(Throwable e){removeTranscript();log("v0.15.1 transcript region refused: "+e.getClass().getSimpleName());}
+            }catch(Throwable e){log("Native transcript projection refused: "+e.getClass().getSimpleName());}
+            finally{projecting=false;}
         }
-        void removeTranscript(){if(transcriptView!=null){root.removeView(transcriptView);transcriptView=null;transcriptText=null;}}
+        void removeTranscript(){NativeTranscriptProjection.clear(fragment);}
         void marker(String name,String value){
             // Tiny diagnostic only; no text or recording content in marker.
             File file=new File(a.getFilesDir(),"sogoupromise-asr-poc/"+name);
