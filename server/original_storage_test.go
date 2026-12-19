@@ -71,6 +71,28 @@ func TestOriginalNameLocalDualMigration(t *testing.T){
  if ok,e:=b.originalNameStep(ctx);!ok||e!=nil{t.Fatal(ok,e)}
  if _,e=os.Stat(filepath.Join(backup.path(),old));!os.IsNotExist(e){t.Fatal("standby legacy not retired",e)}
  check(home);check(backup)
+ // Reproduce the actual v0.15.7 error: both verified named objects live
+ // under 日期未知, not the timestamp in the OEM basename.
+ wrongRel:=filepath.ToSlash(filepath.Join(strings.Split(rel,"/")[0],"日期未知",filename))
+ for _,d:=range []*localAudioStore{home,backup}{
+  oldFile:=filepath.Join(d.path(),filepath.FromSlash(wrongRel))
+  if e=os.MkdirAll(filepath.Dir(oldFile),0700);e!=nil{t.Fatal(e)}
+  if e=os.Rename(filepath.Join(d.path(),filepath.FromSlash(rel)),oldFile);e!=nil{t.Fatal(e)}
+ }
+ if _,e=s.db.Exec("UPDATE asset_original_names SET relative_path=? WHERE device_id=? AND record_id=?",wrongRel,dev,rec);e!=nil{t.Fatal(e)}
+ tx,e=s.db.Begin();if e!=nil{t.Fatal(e)}
+ if e=repairOriginalDatePaths(tx);e!=nil{tx.Rollback();t.Fatal(e)}
+ if e=tx.Commit();e!=nil{t.Fatal(e)}
+ if got,e:=home.naming.relative(id,true);e!=nil||got!=wrongRel{t.Fatal("old path no longer readable",got,e)}
+ check(home);check(backup)
+ if ok,e:=b.originalNameStep(ctx);!ok||e!=nil{t.Fatal(ok,e)}
+ if got,e:=home.naming.relative(id,true);e!=nil||got!=rel{t.Fatal("home not corrected",got,e)}
+ check(home);check(backup)
+ if ok,e:=b.originalNameStep(ctx);!ok||e!=nil{t.Fatal(ok,e)}
+ for _,d:=range []*localAudioStore{home,backup}{
+  check(d)
+  if _,e=os.Stat(filepath.Join(d.path(),filepath.FromSlash(wrongRel)));!os.IsNotExist(e){t.Fatal("wrong date file not retired",e)}
+ }
  if _,e=s.db.Exec("UPDATE storage_roles SET active=? WHERE id=1",z);e!=nil{t.Fatal(e)}
  r,e:=dual.openRange(ctx,id,0,id.Bytes-1);if e!=nil{t.Fatal(e)}
  v,e:=io.ReadAll(r);r.Close();if e!=nil||!bytes.Equal(v,raw){t.Fatal("failover read mismatch",e)}
@@ -128,4 +150,42 @@ func TestOriginalNameS3PathAndConditionalWrite(t *testing.T){
 func TestOriginalFilenameSafety(t *testing.T){
  for _,name:=range []string{"../x.wav","/x.wav","a\\b.wav",".hidden.wav","x.mp3","x.wav\n"," x.wav",strings.Repeat("x",256)+".wav"}{if validOriginalFilename(name,"wav"){t.Fatal("unsafe accepted",name)}}
  for _,name:=range []string{"20261218_会议.WAV","a #+%.wav","访谈（甲）.wav"}{if !validOriginalFilename(name,"wav"){t.Fatal("valid rejected",name)}}
+}
+
+
+func TestOEMDateFromActualBasename(t *testing.T){
+ id:=uploadIdentity{Device:strings.Repeat("1",32)}
+ for name,want:=range map[string]string{
+  "20261208142345_meeting_denoise.mp3":"2026.12/12.08",
+  "20261214_105710_interview.wav":"2026.12/12.14",
+  "20260230010203_meeting.mp3":"日期未知",
+ }{if got:=originalDateFolder(id,name,"unparseable old metadata");got!=want{t.Fatalf("%s: %s != %s",name,got,want)}}
+}
+
+func TestOriginalInventoryExactRecovery(t *testing.T){
+ root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
+ if e:=adminFromStdin(root,testUser,false,strings.NewReader(testPass));e!=nil{t.Fatal(e)}
+ s,e:=openStore(root);if e!=nil{t.Fatal(e)};defer s.close()
+ p:=openProductionTest(t,s);p.login(testPass)
+ dev,rec:=strings.Repeat("3",32),strings.Repeat("c",64)
+ token:=p.pair(dev)
+ p.request("POST","/v3/sync/record",liveMetadata{dev,rec,7,"20261208142345"},token,false,nil,200)
+ raw:=bytes.Repeat(syntheticMP3Frame(true),3)
+ id:=uploadIdentity{1,dev,rec,"mp3",int64(len(raw)),hashHex(raw)}
+ p.upload(id,token,raw)
+ f:=sourceInventoryFile{"20261208142345_meeting_denoise.mp3","mp3",id.Bytes,id.SHA}
+ req:=sourceInventoryRequest{dev,[]sourceInventoryFile{f},false}
+ endpoint:="/v1/admin/original-names/recover"
+ p.request("POST",endpoint,req,token,false,nil,403)
+ _,res:=p.request("POST",endpoint,req,"",true,nil,200)
+ if v:=decodeStageA[sourceInventoryResult](t,res);v.Matched!=1{t.Fatal(v)}
+ var n int;if e=s.db.QueryRow("SELECT count(*) FROM asset_original_names").Scan(&n);e!=nil||n!=0{t.Fatal("preview wrote DB",n,e)}
+ req.Files=append(req.Files,f)
+ _,res=p.request("POST",endpoint,req,"",true,nil,200)
+ if v:=decodeStageA[sourceInventoryResult](t,res);v.Ambiguous!=1||v.Matched!=0{t.Fatal(v)}
+ req.Files=req.Files[:1];req.Apply=true
+ _,res=p.request("POST",endpoint,req,"",true,nil,200)
+ if v:=decodeStageA[sourceInventoryResult](t,res);v.Matched!=1{t.Fatal(v)}
+ var rel string
+ if e=s.db.QueryRow("SELECT relative_path FROM asset_original_names WHERE device_id=? AND record_id=?",dev,rec).Scan(&rel);e!=nil||!strings.Contains(rel,"2026.12/12.08/"){t.Fatal(rel,e)}
 }
