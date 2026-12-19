@@ -98,7 +98,7 @@ def inspect_apk(path):
 def inspect_vdex(data):
     # API 27 VDEX 010: 24-byte header, one checksum per DEX,
     # then exactly dex_size bytes of standard DEX files.
-    if data[:8] != b"vdex010\\0":
+    if data[:8] != b"vdex010\0":
         raise ValueError("expected API 27 VDEX version 010")
     count,size = struct.unpack_from("<II",data,8)
     if not 1 <= count <= 32:
@@ -109,7 +109,7 @@ def inspect_vdex(data):
         raise ValueError("truncated VDEX")
     print("VDEX SHA256:",hashlib.sha256(data).hexdigest())
     for i in range(count):
-        if data[p:p+4]!=b"dex\\n" or p+112>limit:
+        if data[p:p+4]!=b"dex\n" or p+112>limit:
             raise ValueError("invalid embedded DEX")
         n=struct.unpack_from("<I",data,p+32)[0]
         if n<112 or p+n>limit:
