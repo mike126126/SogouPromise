@@ -13,6 +13,6 @@ Scope approved 2026-12-19. Existing E1 behavior stays unchanged.
 
 On the connected E2 with recording stopped, run:
 
-    python3 device/android/tools/e2-native-audit.py > ~/Desktop/E2-native-audit.txt
+    python3 device/android/tools/e2-native-audit.py --saved --metadata > ~/Desktop/E2-native-audit.txt
 
-Only share the text report; no APK, database or personal media is required. APKs are inspected locally in a temporary directory and not uploaded. The database audit requests only schema using sqlite3 -readonly. A missing schema is reported, not silently replaced by a writable query.
+Only share the text report; no APK, database or personal media is required. Reuses the previously extracted Research and Code ZIPs in Downloads. The API 27 VDEX 010 contains four standard DEX files; the system APK itself may be DEX-stripped. APKs are inspected locally in a temporary directory and not uploaded. The database audit requests only schema using sqlite3 -readonly. A missing schema is reported, not silently replaced by a writable query.

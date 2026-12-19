@@ -14,7 +14,7 @@ import tempfile
 import zipfile
 
 PACKAGE = "com.sogou.iot.dolphin.launcher"
-NAMESPACE = "Lcom/sogou/iot/b1pro/launcher/"
+NAMESPACES = ("Lcom/sogou/iot/b1pro/launcher/", "Lcom/sogou/iot/busi/scanner/")
 RELEVANT = re.compile(
     r"setting|profile|personal|about|recorddetail|recordlist|recordpics|"
     r"picinfo|picgroup|document|camera|ocr|photo|sentence|sessiondao|"
@@ -55,7 +55,7 @@ def dex_signatures(data):
     for i in range(cc):
         off = co+32*i
         name = types[u32(off)]
-        if not name.startswith(NAMESPACE) or not RELEVANT.search(name):
+        if not name.startswith(NAMESPACES) or not RELEVANT.search(name):
             continue
         # Avoid noisy generated callbacks except where they are named
         # adapters/view holders. Keep actual primary class definitions.
@@ -95,7 +95,52 @@ def inspect_apk(path):
             if n.startswith("res/") and n.endswith(".xml") and RELEVANT.search(n):
                 print(n)
 
-def collect(adb):
+def inspect_vdex(data):
+    # API 27 VDEX 010: 24-byte header, one checksum per DEX,
+    # then exactly dex_size bytes of standard DEX files.
+    if data[:8] != b"vdex010\\0":
+        raise ValueError("expected API 27 VDEX version 010")
+    count,size = struct.unpack_from("<II",data,8)
+    if not 1 <= count <= 32:
+        raise ValueError("invalid VDEX dex count")
+    p=24+4*count
+    limit=p+size
+    if limit>len(data):
+        raise ValueError("truncated VDEX")
+    print("VDEX SHA256:",hashlib.sha256(data).hexdigest())
+    for i in range(count):
+        if data[p:p+4]!=b"dex\\n" or p+112>limit:
+            raise ValueError("invalid embedded DEX")
+        n=struct.unpack_from("<I",data,p+32)[0]
+        if n<112 or p+n>limit:
+            raise ValueError("invalid embedded DEX size")
+        print("=== VDEX DEX",i+1,"===")
+        for block in dex_signatures(data[p:p+n]):
+            print(block)
+        p+=n
+    if p!=limit:
+        raise ValueError("VDEX section length mismatch")
+    print("VDEX_EXTRACTED =",count)
+
+def inspect_saved(research,code):
+    if research.is_file():
+        with zipfile.ZipFile(research) as z:
+            names=[n for n in z.namelist() if n.endswith("/e2launcher-release.apk") or n=="e2launcher-release.apk"]
+            if len(names)!=1: raise ValueError("expected one OEM launcher APK")
+            with tempfile.TemporaryDirectory(prefix="e2-native-audit-") as tmp:
+                apk=Path(tmp)/"e2launcher-release.apk"
+                apk.write_bytes(z.read(names[0]))
+                inspect_apk(apk)
+    else:
+        print("Saved Research ZIP unavailable")
+    if not code.is_file():
+        raise RuntimeError("Saved Code ZIP unavailable; need the original VDEX.")
+    with zipfile.ZipFile(code) as z:
+        names=[n for n in z.namelist() if n.endswith("/e2launcher-release.vdex") or n=="e2launcher-release.vdex"]
+        if len(names)!=1: raise ValueError("expected one OEM launcher VDEX")
+        inspect_vdex(z.read(names[0]))
+
+def collect(adb, metadata_only=False):
     def run(*args, timeout=60):
         return subprocess.check_output([adb, *args], stderr=subprocess.PIPE, timeout=timeout)
     def shell(cmd):
@@ -110,11 +155,13 @@ def collect(adb):
     print(PACKAGE)
     for line in shell("dumpsys package "+PACKAGE+" | grep -E 'versionName=|versionCode='").splitlines():
         print(line.strip())
-    with tempfile.TemporaryDirectory(prefix="e2-native-audit-") as d:
-        for i,path in enumerate(paths):
-            target=Path(d)/("oem-%d.apk"%i)
-            run("pull",path,str(target),timeout=180)
-            inspect_apk(target)
+    if not metadata_only:
+        with tempfile.TemporaryDirectory(prefix="e2-native-audit-") as d:
+            for i,path in enumerate(paths):
+                target=Path(d)/("oem-%d.apk"%i)
+                run("pull",path,str(target),timeout=180)
+                inspect_apk(target)
+        print("Note: the system APK may be DEX-stripped. Prefer --saved to inspect the VDEX.")
     print("=== OEM database schema only ===")
     # sqlite3 -readonly must be available; do not copy a live private database
     # or fall back to writable SQLite. The report contains no table rows.
@@ -147,8 +194,15 @@ def main():
     ap=argparse.ArgumentParser()
     ap.add_argument("--adb",default=str(Path.home()/"Downloads/platform-tools/adb"))
     ap.add_argument("--apk",type=Path,help="Optional offline OEM APK inspection; no device access")
+    ap.add_argument("--saved",action="store_true",help="Reuse existing Sogou-E2-Research.zip and Sogou-E2-Code.zip")
+    ap.add_argument("--metadata",action="store_true",help="With --saved, also read device schema/path patterns, no APK transfer")
+    ap.add_argument("--research",type=Path,default=Path.home()/"Downloads/Sogou-E2-Research.zip")
+    ap.add_argument("--code",type=Path,default=Path.home()/"Downloads/Sogou-E2-Code.zip")
     args=ap.parse_args()
-    if args.apk: inspect_apk(args.apk)
+    if args.saved:
+        inspect_saved(args.research,args.code)
+        if args.metadata: collect(args.adb,metadata_only=True)
+    elif args.apk: inspect_apk(args.apk)
     else: collect(args.adb)
 
 if __name__=="__main__":
