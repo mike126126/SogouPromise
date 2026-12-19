@@ -66,7 +66,7 @@ const fmt=n=>{n=Math.max(0,Math.floor(n||0));let h=Math.floor(n/3600),m=Math.flo
 const dt=d=>d.replaceAll('-','.');
 function toast(msg){const t=document.querySelector('#toast');t.textContent=msg;t.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2700)}
 function brand(){return '<div class="brand"><div class="brand-mark"><img src="logo.webp" alt=""></div><div class="brand-text"><strong>搜狗之约</strong><small>SOGOU PROMISE</small></div></div>'}
-const navigation=[['library','library','录音库'],['devices','device','设备管理'],['settings','settings','设置']];
+const navigation=[['library','library','录音库'],['images','file','图片文档'],['devices','device','设备管理'],['settings','settings','设置']];
 const recordingFilters=[['all','全部'],['device','设备录音'],['local','云端导入'],['fav','收藏']];
 const recordingDetailTabs=[['summary','智能总结'],['transcript','逐字稿校对'],['file','文件信息']];
 function navButton(p,ic,label){return '<button class="nav-button '+(state.page===p?'active':'')+'" data-nav="'+p+'" title="'+label+'">'+icon(ic)+'<span class="nav-label">'+label+'</span>'+(p==='library'?'<span class="nav-count">'+records.length+'</span>':p==='favorites'?'<span class="nav-count">'+records.filter(r=>r.fav).length+'</span>':'')+'</button>'}
@@ -84,7 +84,7 @@ function sidebarDevices(){
  const devices=boundRecorderDevices();
  return '<div class="device-mini" aria-label="绑定设备">'+(devices.length?devices.map(d=>'<div class="device-preview">'+recorderImage(d,'device-preview-photo',166,437)+'<div class="device-preview-info"><strong>'+esc(recorderLabel(d))+'</strong><span class="device-sub"><span class="status-dot"></span>已绑定</span></div></div>').join(''):'<div class="device-preview-empty"><strong>未绑定设备</strong><span class="device-sub">绑定后可同步录音</span></div>')+'</div>'
 }
-function sidebar(){return '<aside class="sidebar">'+brand()+'<div class="section-caption">资料库</div>'+navButton(...navigation[0])+'<div class="section-caption">工作台</div>'+navButton(...navigation[1])+navButton(...navigation[2])+'<div class="sidebar-bottom">'+sidebarDevices()+'<div class="sidebar-foot">个人开源项目<br>版本 '+VERSION+'<br><button data-act="install" '+(PWA.installed?'disabled aria-disabled="true"':'')+'>'+icon('install')+(PWA.installed?'已安装':'安装应用')+'</button></div></div></aside>'}
+function sidebar(){return '<aside class="sidebar">'+brand()+'<div class="section-caption">资料库</div>'+navButton(...navigation[0])+navButton(...navigation[1])+'<div class="section-caption">工作台</div>'+navButton(...navigation[2])+navButton(...navigation[3])+'<div class="sidebar-bottom">'+sidebarDevices()+'<div class="sidebar-foot">个人开源项目<br>版本 '+VERSION+'<br><button data-act="install" '+(PWA.installed?'disabled aria-disabled="true"':'')+'>'+icon('install')+(PWA.installed?'已安装':'安装应用')+'</button></div></div></aside>'}
 function connectionLabel(){return !session?'未登录':remoteFailure?'连接异常':PWA.online?'在线':'离线模式'}
 function statusMarkup(){if(session&&PWA.online&&PWA.installed&&!remoteFailure)return '';return '<span class="pill '+(!PWA.online?'off':'')+'"><i class="status-dot"></i>'+connectionLabel()+'</span>'}
 function topbar(){let name=navigation.find(n=>n[0]===state.page)?.[2]||'录音库',library=['library','favorites'].includes(state.page);return '<header class="topbar '+(library?'library-topbar':'')+'">'+(library?'<div class="compact-title"><h1>'+name+'</h1><span>'+records.filter(r=>state.page!=='favorites'||r.fav).length+' 条录音</span></div>':'<div class="breadcrumbs"><span>工作台</span>'+icon('chevron','tiny')+'<span class="current">'+name+'</span></div>')+'<div class="topbar-right"><div class="server-status">'+statusMarkup()+'</div>'+(library?'<button class="primary" data-act="import">'+icon('upload')+'导入录音</button>':'')+'</div></header>'}
@@ -167,8 +167,87 @@ function settingsPage(){
  settingsDisclosure('about','关于搜狗之约','个人公益开源项目','info','<div class="settings-about-copy"><p class="settings-explainer">搜狗之约（SogouPromise）是一个民间组织的非官方非盈利的个人开源项目。</p><p class="settings-explainer">项目以不改动、不破坏原厂系统及原有录音能力为原则，通过在录音笔上安装轻量级辅助程序，配合自托管云端服务，重新连接录音设备，恢复录音同步与管理能力，并逐步完善语音转写、智能总结等功能，力求带来媲美乃至超越原版系统的使用体验。</p><p class="settings-about-motto">让设备重新发声，让声音与数据始终由你掌握。</p></div><a class="settings-repo-link" href="https://github.com/mike126126/SogouPromise" target="_blank" rel="noopener noreferrer"><span class="settings-row-icon">'+icon('link')+'</span><span class="settings-row-copy"><strong>GitHub 项目仓库</strong><small>github.com/mike126126/SogouPromise</small></span><span class="settings-repo-action">访问仓库</span></a>'+row('项目类型','个人公益项目 · 计划免费开源')+row('版本',VERSION)+'<p class="settings-footnote settings-about-note">非官方个人公益项目。</p>')+
  '</div></section>'+serverSettings()+'</div></div></div>'
 }
+
+// Images are a separate library, not audio records. Only metadata is held
+// in RAM; originals are requested on demand from authenticated no-store URLs.
+const imageLimit=30;
+let imageLibrary={items:[],total:0,offset:0,detail:null,tab:'summary',preview:-1,busy:false,error:'',loaded:false};
+let imageSequence=0;
+function resetImageLibrary(){
+ imageSequence++;
+ imageLibrary={items:[],total:0,offset:0,detail:null,tab:'summary',preview:-1,busy:false,error:'',loaded:false};
+}
+function imageIdentity(v){return /^[a-f0-9]{32}$/.test(v?.device_id)&&/^[a-f0-9]{64}$/.test(v?.document_id)}
+function imageQuery(v){return '?device_id='+encodeURIComponent(v.device_id)+'&document_id='+encodeURIComponent(v.document_id)}
+function imageStatusLabel(v){
+ return ({waiting_upload:'等待图片上传',queued:'等待识别',retry:'等待重试',blocked:'处理受阻',not_configured:'尚未配置图片识别模型',done:'已完成'})[v?.processing]||'等待处理';
+}
+function imageLibraryPage(preview=false){
+ const m=imageLibrary,d=preview?null:m.detail;
+ let content='';
+ if(d){
+  const e=d.entry,s=d.status,p=d.pages;
+  const title=esc(e.title||'图片文档');
+  const selectedPage=p.find(v=>v.ordinal===m.preview),ready=new Set(s.stored_pages||[]);
+  const pictures=p.map((v,i)=>'<button class="secondary image-page-button" data-image-act="preview" data-ordinal="'+i+'" '+(s.state!=='stored'||!ready.has(i)?'disabled':'')+' aria-pressed="'+(m.preview===i)+'">'+icon('file')+'第 '+(i+1)+' 页</button>').join('');
+  const original=selectedPage&&s.state==='stored'&&ready.has(m.preview)
+    ?'<figure class="image-original"><img src="/v1/admin/images/original'+esc(imageQuery(e))+'&amp;ordinal='+m.preview+'" alt="文档第 '+(m.preview+1)+' 页" decoding="async"><figcaption>'+esc(selectedPage.relative_path.split('/').pop())+'</figcaption></figure>':'<p class="muted">选择页码查看原始图片。</p>';
+  const text=m.tab==='summary'?(s.summary?safeMarkdown(s.summary):'<p class="muted">'+esc(imageStatusLabel(s))+'</p>'):
+   Array.isArray(s.raw_pages)?s.raw_pages.map((v,i)=>'<section class="image-raw-page"><h3>第 '+(i+1)+' 页</h3><pre>'+esc(v)+'</pre></section>').join(''):'<p class="muted">尚未完成全部页面的文字提取。</p>';
+  content='<section class="panel section-card image-detail"><div class="image-detail-head"><button class="secondary" data-image-act="back">'+icon('back')+'返回列表</button><button class="secondary" data-image-act="reload-detail" '+(m.busy?'disabled':'')+'>'+icon('refresh')+'刷新</button></div><h2>'+title+'</h2><p class="muted">'+esc(e.date)+' · '+p.length+' 页 · '+esc(imageStatusLabel(s))+'</p><div class="image-page-picker">'+pictures+'</div>'+original+'<div class="image-content-tabs" role="group" aria-label="文档内容"><button data-image-act="summary" aria-pressed="'+(m.tab==='summary')+'">智能总结</button><button data-image-act="raw" aria-pressed="'+(m.tab==='raw')+'">原文本</button></div><div class="image-content">'+text+'</div></section>';
+ }else{
+  const rows=m.items.map((v,i)=>'<button class="panel image-card" data-image-act="open" data-index="'+i+'"><span class="image-card-icon">'+icon('file')+'</span><span class="image-card-info"><strong>'+esc(v.title)+'</strong><small>'+esc(v.date)+' · '+v.page_count+' 页</small><small>'+esc(imageStatusLabel(v))+'</small></span>'+icon('chevron')+'</button>').join('');
+  content='<div class="image-toolbar"><button class="secondary" data-image-act="reload" '+(m.busy?'disabled':'')+'>'+icon('refresh')+'刷新</button><span class="muted">共 '+m.total+' 份文档</span></div><div class="image-grid">'+(rows||'<p class="muted">'+(m.busy?'正在读取图片文档…':!m.loaded?'点击刷新读取文档。':'暂无云端图片文档。请在 E2 上点击提取文本。')+'</p>')+'</div>'+(m.total>imageLimit?'<div class="image-toolbar"><button class="secondary" data-image-act="previous" '+(m.busy||m.offset===0?'disabled':'')+'>上一页</button><span>第 '+(Math.floor(m.offset/imageLimit)+1)+' 页</span><button class="secondary" data-image-act="next" '+(m.busy||m.offset+imageLimit>=m.total?'disabled':'')+'>下一页</button></div>':'');
+ }
+ return '<div class="main-inner image-library">'+intro('图片文档','独立拍照识字文档及其原文本、智能总结。')+(m.error?'<p class="image-error" role="alert">'+esc(m.error)+'</p>':'')+content+'</div>';
+}
+function imageRender(){if(session&&state.page==='images'&&!dialog.open)render(true)}
+async function loadImageLibrary(offset=0){
+ if(!session||state.page!=='images')return;
+ const seq=++imageSequence,epoch=remoteEpoch;
+ imageLibrary.busy=true;imageLibrary.detail=null;imageLibrary.preview=-1;imageLibrary.error='';
+ imageRender();
+ try{
+  const result=await apiCall('/v1/admin/images/list?limit='+imageLimit+'&offset='+offset);
+  if(seq!==imageSequence||epoch!==remoteEpoch||!session||state.page!=='images')return;
+  if(!Array.isArray(result.items)||!Number.isInteger(result.total)||result.total<0||result.items.length>imageLimit||
+    result.items.some(v=>!imageIdentity(v)||!Number.isInteger(v.page_count)||v.page_count<1||v.page_count>100))throw Error('图片文档列表响应无效');
+  imageLibrary.items=result.items;imageLibrary.total=result.total;imageLibrary.offset=offset;imageLibrary.loaded=true;
+ }catch(e){if(seq===imageSequence&&epoch===remoteEpoch&&session)imageLibrary.error=errorText(e)}
+ finally{if(seq===imageSequence&&epoch===remoteEpoch){imageLibrary.busy=false;imageRender()}}
+}
+async function loadImageDetail(entry,keep=false){
+ if(!session||state.page!=='images'||!imageIdentity(entry))return;
+ const seq=++imageSequence,epoch=remoteEpoch;
+ imageLibrary.busy=true;imageLibrary.error='';
+ if(!keep){imageLibrary.preview=-1;imageLibrary.tab='summary'}
+ imageRender();
+ try{
+  const result=await apiCall('/v1/admin/images/detail'+imageQuery(entry));
+  if(seq!==imageSequence||epoch!==remoteEpoch||!session||state.page!=='images')return;
+  if(!imageIdentity(result.entry)||result.entry.device_id!==entry.device_id||result.entry.document_id!==entry.document_id||
+    result.status?.document_id!==entry.document_id||!Array.isArray(result.pages)||result.pages.length!==result.entry.page_count||
+    result.pages.length>100||result.pages.some((v,i)=>v.ordinal!==i||typeof v.relative_path!=='string'))throw Error('图片文档详情响应无效');
+  imageLibrary.detail=result;
+ }catch(e){if(seq===imageSequence&&epoch===remoteEpoch&&session){imageLibrary.detail=null;imageLibrary.preview=-1;imageLibrary.error=errorText(e)}}
+ finally{if(seq===imageSequence&&epoch===remoteEpoch){imageLibrary.busy=false;imageRender()}}
+}
+function imageAction(btn){
+ if(state.page!=='images'||!session)return;
+ const m=imageLibrary,a=btn.dataset.imageAct;
+ switch(a){
+ case 'reload':case 'back':loadImageLibrary(m.offset);break;
+ case 'previous':loadImageLibrary(Math.max(0,m.offset-imageLimit));break;
+ case 'next':if(m.offset+imageLimit<m.total)loadImageLibrary(m.offset+imageLimit);break;
+ case 'open':{const v=m.items[Number(btn.dataset.index)];if(v)loadImageDetail(v);break}
+ case 'reload-detail':if(m.detail)loadImageDetail(m.detail.entry,true);break;
+ case 'preview':{const i=Number(btn.dataset.ordinal);if(m.detail?.pages.some(v=>v.ordinal===i)&&m.detail.status.state==='stored'&&m.detail.status.stored_pages.includes(i)){m.preview=i;imageRender()}break}
+ case 'summary':case 'raw':if(m.detail){m.tab=a;imageRender()}break;
+ }
+}
+
 function miniPlayer(){const r=selected();if(!state.activePlayback||!r||(isMobile()&&state.mobileDetail)||(!isMobile()&&['library','favorites'].includes(state.page)))return '';return '<div class="mini-player"><div class="mini-progress"><span id="miniProgress" style="width:'+Math.min(100,state.seconds/Math.max(1,r.duration)*100)+'%"></span></div>'+icon('wave')+'<button class="mini-title" data-act="open-mini">'+esc(r.title)+'<small><span id="miniTime">'+fmt(state.seconds)+'</span> / '+(r.remote&&!r.durationKnown?'--:--':fmt(r.duration))+'</small></button><button class="play-button" id="miniPlayBtn" data-act="play" aria-label="'+(state.playing?'暂停':'播放')+'">'+icon(state.playing?'pause':'play')+'</button></div>'}
-function render(preserve=false){if(tabSwipe)abortTabSwipe();const oldNav=document.querySelector('.mobile-nav'),oldNavIndex=currentNavPosition(oldNav);if(!session){showLogin();return}app.classList.remove("login-viewport");const settingsScroll=document.querySelector('.settings-scroll')?.scrollTop??0;const devicesScroll=document.querySelector('.device-scroll')?.scrollTop??0;document.querySelectorAll('[data-settings-detail]').forEach(d=>{if(d.open)settingsExpanded.add(d.dataset.settingsDetail);else settingsExpanded.delete(d.dataset.settingsDetail)});let oldScroll=listScrollPane()?.scrollTop??0;let mainScroll=document.querySelector('.main')?.scrollTop??0;let detailScroll=document.querySelector('.detail-panel')?.scrollTop??0;app.innerHTML='<div class="app-frame '+(state.mobileDetail?'is-detail':'')+'">'+sidebar()+mobileHeader()+'<div class="workspace">'+topbar()+'<main class="main">'+(state.page==='devices'?devicePage():state.page==='settings'?settingsPage():libraryPage())+'</main>'+miniPlayer()+'</div>'+mobileNav()+'</div>';document.title='搜狗之约 · '+(navigation.find(n=>n[0]===state.page)?.[2]||'录音库');if(preserve){const list=listScrollPane();if(list)list.scrollTop=oldScroll;let main=document.querySelector('.main');if(main)main.scrollTop=mainScroll;const d=document.querySelector('.detail-panel');if(d)d.scrollTop=detailScroll;const settingsPane=document.querySelector('.settings-scroll');if(settingsPane)settingsPane.scrollTop=settingsScroll;const devicesPane=document.querySelector('.device-scroll');if(devicesPane)devicesPane.scrollTop=devicesScroll}const newNav=document.querySelector('.mobile-nav');if(isMobile()&&newNav&&Number.isFinite(oldNavIndex)&&Math.abs(oldNavIndex-navIndex(state.page))>.01&&!reducedSwipeMotion()){newNav.classList.add('nav-following');newNav.style.setProperty('--nav-index',String(oldNavIndex));void newNav.offsetWidth;newNav.classList.remove('nav-following');newNav.style.setProperty('--nav-index',String(navIndex(state.page)))}paintTasks(selected()).catch(()=>{})}
+function render(preserve=false){if(tabSwipe)abortTabSwipe();const oldNav=document.querySelector('.mobile-nav'),oldNavIndex=currentNavPosition(oldNav);if(!session){showLogin();return}app.classList.remove("login-viewport");const settingsScroll=document.querySelector('.settings-scroll')?.scrollTop??0;const devicesScroll=document.querySelector('.device-scroll')?.scrollTop??0;document.querySelectorAll('[data-settings-detail]').forEach(d=>{if(d.open)settingsExpanded.add(d.dataset.settingsDetail);else settingsExpanded.delete(d.dataset.settingsDetail)});let oldScroll=listScrollPane()?.scrollTop??0;let mainScroll=document.querySelector('.main')?.scrollTop??0;let detailScroll=document.querySelector('.detail-panel')?.scrollTop??0;app.innerHTML='<div class="app-frame '+(state.mobileDetail?'is-detail':'')+'">'+sidebar()+mobileHeader()+'<div class="workspace">'+topbar()+'<main class="main">'+(state.page==='devices'?devicePage():state.page==='settings'?settingsPage():state.page==='images'?imageLibraryPage():libraryPage())+'</main>'+miniPlayer()+'</div>'+mobileNav()+'</div>';document.title='搜狗之约 · '+(navigation.find(n=>n[0]===state.page)?.[2]||'录音库');if(preserve){const list=listScrollPane();if(list)list.scrollTop=oldScroll;let main=document.querySelector('.main');if(main)main.scrollTop=mainScroll;const d=document.querySelector('.detail-panel');if(d)d.scrollTop=detailScroll;const settingsPane=document.querySelector('.settings-scroll');if(settingsPane)settingsPane.scrollTop=settingsScroll;const devicesPane=document.querySelector('.device-scroll');if(devicesPane)devicesPane.scrollTop=devicesScroll}const newNav=document.querySelector('.mobile-nav');if(isMobile()&&newNav&&Number.isFinite(oldNavIndex)&&Math.abs(oldNavIndex-navIndex(state.page))>.01&&!reducedSwipeMotion()){newNav.classList.add('nav-following');newNav.style.setProperty('--nav-index',String(oldNavIndex));void newNav.offsetWidth;newNav.classList.remove('nav-following');newNav.style.setProperty('--nav-index',String(navIndex(state.page)))}paintTasks(selected()).catch(()=>{})}
 function updateProgress(){const r=selected();if(!r)return;updateActiveSegment(r);let n=Math.min(99.8,state.seconds/Math.max(1,r.duration)*100),head=document.querySelector('#playhead'),t=document.querySelector('#currentTime'),wave=document.querySelector('#waveform');if(head)head.style.left=n+'%';if(t)t.textContent=fmt(state.seconds);const mp=document.querySelector('#miniProgress'),mt=document.querySelector('#miniTime');if(mp)mp.style.width=n+'%';if(mt)mt.textContent=fmt(state.seconds);if(wave){wave.setAttribute('aria-valuenow',Math.floor(state.seconds));wave.querySelectorAll('.bar').forEach((el,i)=>el.classList.toggle('played',i/82*100<n))}}
 function updatePlay(){for(const b of document.querySelectorAll('#playBtn,#miniPlayBtn')){b.innerHTML=icon(state.playing?'pause':'play');b.title=state.playing?'暂停':'播放';b.setAttribute('aria-label',b.title)}syncMediaSession();savePrefs()}
 function stopPlayback(){state.playing=false;state.activePlayback=false;audio.pause();currentAudioId=null;syncMediaSession()}
@@ -185,10 +264,10 @@ function openDialog(title,description,body,button,onConfirm){
  history.pushState({...history.state,modal:true},'',location.href);dialogHistory=true;dialog.showModal()
 }
 dialog.addEventListener('close',()=>{if(dialogHistory&&!closingFromPop&&history.state?.modal){dialogHistory=false;history.back()}else dialogHistory=false;closingFromPop=false;setTimeout(()=>{updateNotice();safeRender()},0)});
-function go(page,push=true,libraryFilter='all'){const legacyFav=page==='favorites';if(legacyFav)page='library';if(page===state.page&&!state.mobileDetail&&!legacyFav)return;state.page=page;state.filter=legacyFav?'fav':page==='library'&&recordingFilters.some(([id])=>id===libraryFilter)?libraryFilter:'all';state.search='';state.mobileDetail=false;state.menu=false;if(push)history.pushState({page},'',location.pathname+location.search+'#'+page);render();savePrefs();if(session&&page==='devices')refreshAll()}
+function go(page,push=true,libraryFilter='all'){const legacyFav=page==='favorites';if(legacyFav)page='library';if(page===state.page&&!state.mobileDetail&&!legacyFav)return;state.page=page;state.filter=legacyFav?'fav':page==='library'&&recordingFilters.some(([id])=>id===libraryFilter)?libraryFilter:'all';state.search='';state.mobileDetail=false;state.menu=false;if(push)history.pushState({page},'',location.pathname+location.search+'#'+page);render();savePrefs();if(session&&page==='devices')refreshAll();if(session&&page==='images')loadImageLibrary(0)}
 function openRecording(id){if(state.selection!==id){state.detailTab='summary';state.speakerFilter='';stopPlayback();state.selection=id;state.seconds=0;state.speed=1}state.menu=false;if(isMobile()){mobileListScroll=listScrollPane()?.scrollTop||0;state.mobileDetail=true;history.pushState({page:state.page,record:id,returnToList:true},'',location.pathname+location.search+'#'+state.page+'/record/'+id)}render(true);const dp=document.querySelector('.detail-panel');if(dp)dp.scrollTop=0;if(isMobile())document.querySelector('.main').scrollTop=0;savePrefs();refreshDetail(selected())}
 function goBack(){if(state.mobileDetail){state.mobileDetail=false;state.menu=false;if(history.state?.returnToList)history.back();else {history.replaceState({page:state.page},'',location.pathname+location.search+'#'+state.page);render();if(listScrollPane())listScrollPane().scrollTop=mobileListScroll}}}
-window.addEventListener('popstate',e=>{if(!session){showLogin();return}if(dialog.open){closingFromPop=true;dialogHistory=false;dialog.close();return}if(sortMenu){sortMenu.remove();sortMenu=null;}const p=e.state?.page||'library';state.page=p==='favorites'?'library':p;if(p==='favorites')state.filter='fav';state.mobileDetail=Boolean(e.state?.record);if(e.state?.record&&selected()?.id!==e.state.record){stopPlayback();state.selection=e.state.record;state.detailTab='summary';state.speakerFilter='';state.seconds=0}state.menu=false;render();if(isMobile()&&!state.mobileDetail)if(listScrollPane())listScrollPane().scrollTop=mobileListScroll});
+window.addEventListener('popstate',e=>{if(!session){showLogin();return}if(dialog.open){closingFromPop=true;dialogHistory=false;dialog.close();return}if(sortMenu){sortMenu.remove();sortMenu=null;}const p=e.state?.page||'library';state.page=p==='favorites'?'library':p;if(p==='favorites')state.filter='fav';state.mobileDetail=Boolean(e.state?.record);if(e.state?.record&&selected()?.id!==e.state.record){stopPlayback();state.selection=e.state.record;state.detailTab='summary';state.speakerFilter='';state.seconds=0}state.menu=false;render();if(state.page==='images')loadImageLibrary(0);if(isMobile()&&!state.mobileDetail)if(listScrollPane())listScrollPane().scrollTop=mobileListScroll});
 function selectRecordingFilter(filter){
  if(!recordingFilters.some(([id])=>id===filter))return;
  const changed=state.filter!==filter;state.filter=filter;state.mobileDetail=false;render(true);
@@ -219,7 +298,7 @@ function selectRecordingDetailTab(tab,fromSwipe=false){
 // A swipe is a visual preview until release. Reuse existing navigation handlers
 // only on commit; generating adjacent previews never changes recording state.
 let tabSwipe=null,tabSwipeClickBlockUntil=0;
-const mainSwipePages=[...recordingFilters.map(([filter])=>({page:'library',filter})),{page:'devices'},{page:'settings'}];
+const mainSwipePages=[...recordingFilters.map(([filter])=>({page:'library',filter})),{page:'images'},{page:'devices'},{page:'settings'}];
 const navIndex=page=>Math.max(0,navigation.findIndex(([id])=>id===page));
 const reducedSwipeMotion=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 function currentNavPosition(nav){
@@ -227,7 +306,7 @@ function currentNavPosition(nav){
  const pill=nav.querySelector('.mobile-nav-indicator'),w=pill?.getBoundingClientRect().width;
  if(w&&typeof DOMMatrixReadOnly==='function'){
   const transform=getComputedStyle(pill).transform;
-  if(transform!=='none')return Math.max(0,Math.min(2,new DOMMatrixReadOnly(transform).m41/(w+2)));
+  if(transform!=='none')return Math.max(0,Math.min(navigation.length-1,new DOMMatrixReadOnly(transform).m41/(w+2)));
  }
  return Number(nav.style.getPropertyValue('--nav-index'))||0;
 }
@@ -245,7 +324,7 @@ function tabSwipeRegion(target){
  if(state.page==='library'&&!state.mobileDetail&&target.closest('.list-body'))return 'library';
  if(target.closest('button,summary,[role="button"],[role="checkbox"]'))return '';
  if(state.page==='library'&&state.mobileDetail&&target.closest('.detail-tab-content'))return 'detail';
- if(!state.mobileDetail&&['devices','settings'].includes(state.page)&&target.closest('.main-inner'))return 'main';
+ if(!state.mobileDetail&&['images','devices','settings'].includes(state.page)&&target.closest('.main-inner'))return 'main';
  return '';
 }
 function setSwipeNav(position,animate=false){
@@ -273,7 +352,7 @@ function previewSwipeMarkup(g,next,cross){
   return '<div class="mobile-detail swipe-preview-detail"><div class="detail-tab-content">'+detailTabPanel(r,next.detail,true)+'</div></div>';
  }
  if(cross){
-  const markup=next.page==='library'?libraryMarkup(next.filter,'',null,false,true):next.page==='devices'?devicePage():settingsPage();
+  const markup=next.page==='library'?libraryMarkup(next.filter,'',null,false,true):next.page==='images'?imageLibraryPage(true):next.page==='devices'?devicePage():settingsPage();
   return '<div class="workspace"><main class="main">'+markup+'</main></div>';
  }
  return '<div class="library-layout swipe-preview-list"><section class="panel list-panel"><div class="list-body">'+listBodyMarkup(next.filter,state.search,true)+'</div></section></div>';
@@ -384,6 +463,7 @@ function download(r){if(r?.remote)cloudDownload(r)}
 document.addEventListener('click',e=>{const btn=e.target.closest('button');if(sortMenu&&!e.target.closest('.sort-menu')&&btn?.dataset.act!=='sort'){sortMenu.remove();sortMenu=null}if(!btn)return;
 if(btn.dataset.detailTab){selectRecordingDetailTab(btn.dataset.detailTab);return}
 if(btn.dataset.nav){go(btn.dataset.nav);return}
+if(btn.dataset.imageAct){imageAction(btn);return}
 if(btn.dataset.record){const id=records.find(r=>String(r.id)===btn.dataset.record)?.id;if(id!==undefined)openRecording(id);return}
 if(btn.dataset.filter){selectRecordingFilter(btn.dataset.filter);return}
 if(btn.dataset.sort){state.sort=btn.dataset.sort;sortMenu?.remove();sortMenu=null;render(true);return}

@@ -29,7 +29,7 @@ async function apiCall(path,body,raw=false){
  return res.json();
 }
 function lockCloud(){
- abortTabSwipe();
+ abortTabSwipe();resetImageLibrary();
  remoteEpoch++;detailSeq++;sessionRefreshed=0;remoteSearchIDs=new Set();remoteSearchQuery='';session=null;webProviderMode=false;providerSettings=null;syncPolicyRequest=null;syncPolicyRevision++;remoteDevices=[];remoteStatuses=[];remoteTemplates=[];remoteStorage=null;remoteLoading=false;remoteFailure='';detailBusy=false;
  stopPlayback();audio.removeAttribute('src');audio.load();
  records=[];resumeOnReconnect=false;state.bound=false;state.selection=null;state.seconds=0;state.mobileDetail=false;
@@ -109,7 +109,7 @@ async function refreshAll(){
 }
 function safeRender(){
  if(!session)return;
- if(dialog.open||tabSwipe||document.activeElement?.matches('#searchBox,[data-segment-edit],[data-speaker-edit]'))return;
+ if(state.page==='images'||dialog.open||tabSwipe||document.activeElement?.matches('#searchBox,[data-segment-edit],[data-speaker-edit]'))return;
  render(true);
 }
 function textSegments(text){
