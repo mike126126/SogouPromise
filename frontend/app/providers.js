@@ -19,6 +19,7 @@ const ProviderPanel=(()=>{
   return '<fieldset class="provider-models" id="'+name+'-group"><legend>'+title+' <small class="provider-required">必选</small></legend><div class="provider-choice" aria-live="polite">'+(chosen?'已选择：'+escape(chosen.name||chosen.id):'<strong>尚未选择</strong> · 请从下方列表选择')+'</div>'+(filter?'<input type="search" class="provider-search" placeholder="搜索模型名称" aria-label="搜索'+title+'">':'')+
    (options.length?'<div class="provider-model-list">':'<div class="provider-note">当前没有可选择的模型，请检查硅基流动模型权限。</div><div class="provider-model-list">')+options.map(m=>'<label class="provider-option"><input type="radio" name="'+name+'" value="'+escape(m.id)+'" '+(selected===m.id?'checked':'')+'><span><strong>'+escape(m.name||m.id)+(recommended(m.id)?' <small class="provider-recommended">推荐</small>':'')+' <small class="provider-price '+(freeModels.has(m.id)?'is-free':'')+'">'+price(m.id)+'</small>'+'</strong><small>'+escape(m.description||modelDesc(m.id))+'</small></span></label>').join('')+'</div></fieldset>';
  }
+ const localASRNotice='<div id="local-asr-notice" class="provider-note"><strong>腾讯云语音识别 · 网络兼容性提醒</strong><span>如果主存储为本地存储，且部署服务的 NAS 或服务器只有公网 IPv6（没有公网 IPv4），腾讯云录音文件识别可能因无法下载音频而失败。建议使用支持公网下载的 S3 云存储作为主存储、本地存储作为副存储，并确认云端文件已同步且可供识别服务读取。</span><span>此提醒不代表已检测到 IPv6-only 网络，也不影响本地存储的正常使用。</span></div>';
  function mount(root,{api,initial,notify,onSaved,onNext,onSkip,onBack,wizard=false,onBusy=()=>{},start='storage'}){
   let settings=initial,available=null,busy=false,active=true,tab=start;
   const visible=()=>active&&root.isConnected;
@@ -63,7 +64,7 @@ const ProviderPanel=(()=>{
    const warn={active_unavailable:'主存储暂不可用，正在检测是否可切换。',primary_failed:'主存储故障，已启用原副存储。请修复当前副存储；未备份文件可能暂不可访问。',repairing:'原主存储已恢复，正在补齐缺失文件。',ready_to_switch_back:'原主存储已恢复并补齐，可以手动切回。'};
    const top=locked&&!wizard?'<div class="provider-note"><strong>主存储：'+label(settings.primary||{mode:settings.storage_mode,provider:settings.provider,bucket:settings.bucket,local_folder:settings.local_folder})+'</strong>'+(settings.storage_mode==='local'?'<span>'+(settings.local_storage_available?'已连接':'本地存储暂不可用')+'</span>':'')+(dual?'<strong>副存储：'+label(settings.secondary)+'</strong><span>待备份 '+escape(settings.replica_pending??0)+' 份文件 · 当前主存储缺失 '+escape(settings.primary_missing??0)+' 份</span>':'<span>副存储尚未启用。</span>')+(warn[settings.storage_warning]?'<strong role="alert">'+escape(warn[settings.storage_warning])+'</strong>':'')+'</div>':'';
    const original=locked&&!wizard&&Number.isInteger(settings.original_names_known)?'<div class="provider-note"><strong>原始文件名与归档</strong><span>已获取原名 '+escape(settings.original_names_known)+' 份 · 待获取 '+escape(settings.original_names_unknown)+' 份</span><span>待迁移存储副本 '+escape(settings.original_name_copies_pending)+' 份（主副存储分别统计）</span><span>历史录音可使用 USB 原始文件清单直接匹配，不必重新上传音频。</span><div class="provider-actions">'+button('original-refresh','刷新进度')+button('original-recover','恢复历史原名')+'</div><div id="original-recovery-form"></div></div>':'';
-   root.innerHTML=tabs()+(wizard?'<h2>存储方式</h2>':'')+top+original+
+   root.innerHTML=tabs()+(wizard?'<h2>存储方式</h2>':'')+top+(locked&&(settings.primary?.mode||settings.storage_mode)==='local'?localASRNotice:'')+original+
     (dual&&!wizard?'<div class="provider-actions">'+button('storage-refresh','刷新状态')+button('storage-switch','主副切换')+button('storage-disable','停用副存储')+'</div><p class="provider-note">切换仅在目标完整且可用时生效；停用保留原文件，不会清理。</p>':'')+
     (locked&&!wizard?'<label class="provider-label" for="storage-edit">配置</label><select id="storage-edit"><option value="primary">'+(dual?'修复主存储配置':'修改现有存储凭据')+'</option><option value="secondary">'+(dual?'修复副存储配置':'新增副存储 / 迁移')+'</option></select>':'')+
     '<div id="storage-form"></div><div class="provider-actions">'+(wizard?button('provider-skip','暂时跳过'):'')+button('provider-test','测试连接')+button('provider-save',wizard?'保存并继续':'保存配置',true)+'</div>';
@@ -79,8 +80,9 @@ const ProviderPanel=(()=>{
     function update(){
      const fields=find('provider-storage-fields');
      if(selected('provider-storage-mode')==='local'){
-      if(!settings.fnos_storage){fields.innerHTML='<div class="provider-note"><strong>录音保存目录</strong><code>'+escape(settings.local_path||'.sogoupromise-data/audio')+'</code><span>专用私有目录，可映射 NAS。安装时自动初始化，不覆盖已有数据。</span></div>';return}
-      fields.innerHTML='<div class="provider-note"><strong>录音保存目录</strong><code id="fnos-selected">'+escape(selectedFolder?selectedFolder+'/audio':'尚未选择')+'</code><span>请先在飞牛应用中心授权所需存储空间或文件夹。录音将保存在选定目录的私有 audio 子目录。</span>'+(existing?'<span>已有存储不能直接改路径；请新增副存储，待同步完成后切换。</span>':'')+'</div>'+(existing?'':button('fnos-browse','选择目录')+'<div id="fnos-folders"></div><div id="fnos-reset"></div>');
+      const notice=!locked&&editing==='primary'?localASRNotice:'';
+      if(!settings.fnos_storage){fields.innerHTML=notice+'<div class="provider-note"><strong>录音保存目录</strong><code>'+escape(settings.local_path||'.sogoupromise-data/audio')+'</code><span>专用私有目录，可映射 NAS。安装时自动初始化，不覆盖已有数据。</span></div>';return}
+      fields.innerHTML=notice+'<div class="provider-note"><strong>录音保存目录</strong><code id="fnos-selected">'+escape(selectedFolder?selectedFolder+'/audio':'尚未选择')+'</code><span>请先在飞牛应用中心授权所需存储空间或文件夹。录音将保存在选定目录的私有 audio 子目录。</span>'+(existing?'<span>已有存储不能直接改路径；请新增副存储，待同步完成后切换。</span>':'')+'</div>'+(existing?'':button('fnos-browse','选择目录')+'<div id="fnos-folders"></div><div id="fnos-reset"></div>');
       if(existing)return;
       let directory='',parents=[],seq=0;
       const formatSize=n=>Number.isFinite(n)?(n/1073741824).toFixed(1)+' GiB':'未知';

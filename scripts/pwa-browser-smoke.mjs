@@ -242,8 +242,11 @@ try{
   await evaluate('document.querySelector("#admin-form").requestSubmit();true');
   await wait(()=>exists('#provider-skip'),'storage choices');
   assert.equal(await evaluate('document.querySelectorAll("input[name=provider-storage-mode]").length'),2);
+  assert(await exists('#local-asr-notice'));
   await click('input[name=provider-storage-mode][value=cloud]');await wait(()=>exists('#provider-access'),'cloud credentials visible');
+  assert(!(await exists('#local-asr-notice')));
   await click('input[name=provider-storage-mode][value=local]');await wait(()=>contains('录音保存目录'),'local storage explanation');
+  assert(await exists('#local-asr-notice'));
   assert(!(await exists('#provider-access')));
   await click('#provider-skip');await wait(()=>exists('#provider-api-key'),'AI setup');
   await click('#provider-skip');await wait(()=>exists('a[href="/"]'),'installation complete');
@@ -283,6 +286,7 @@ try{
   await click('[data-act=configure-providers]');await wait(()=>exists('dialog[open] #provider-panel'),'reopen local storage settings');
   assert(await evaluate('document.querySelector("input[name=provider-storage-mode][value=local]").checked'));
   assert(await contains('已连接'));
+  assert(await exists('#local-asr-notice'));
   // Mock only the provider-model endpoint for this UI regression. Go tests
   // exercise the real authenticated handler with a synthetic provider catalogue.
   await evaluate(`(()=>{
