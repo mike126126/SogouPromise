@@ -589,3 +589,11 @@ dialog .summary-template-grid label.template-option:has(input:checked){border-co
 .image-content{padding:12px 0;overflow-wrap:anywhere}.image-raw-page pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.7;margin:12px 0 20px}.image-raw-page h3{font-size:14px}
 .image-error{color:#b33b21;overflow-wrap:anywhere}
 @media(max-width:800px){.image-grid{grid-template-columns:1fr}.image-card{padding:14px}.image-detail{padding:12px}.image-library{padding-bottom:100px}}
+
+.recording-images{margin-top:20px;padding-top:16px;border-top:1px solid var(--line)}
+.recording-images h3{font-size:15px;margin:0 0 8px}
+.recording-image-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:12px}
+.recording-image{margin:0;min-width:0}.recording-image img{display:block;width:100%;max-height:240px;object-fit:contain;border-radius:8px}
+.recording-image figcaption{color:var(--secondary);font-size:12px;margin-top:5px}
+.recording-image pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin-top:8px}
+.recording-image-summary{overflow-wrap:anywhere}

@@ -117,7 +117,33 @@ function detailActionButtons(r){return '<button class="icon-button plain" data-a
 function detail(r){if(!r)return '<section class="panel detail-panel"><div class="empty-state" style="height:100%"><div class="empty-symbol">'+icon('wave')+'</div><strong>选择一条录音</strong><span>在这里播放录音并查看文件详情。</span></div></section>';
 const mobile=state.mobileDetail&&isMobile();
 return '<section class="panel detail-panel">'+(mobile?'':'<div class="detail-top"><span class="label-caps">录音详情</span><div class="detail-actions">'+detailActionButtons(r)+'</div></div>'+detailActionMenu(r))+'<h2 class="detail-heading">'+esc(r.title)+'</h2>'+(r.originalTitle&&r.originalTitle!==r.title?'<p class="record-original">'+esc(r.originalTitle)+'</p>':'')+'<div class="detail-meta"><span>'+icon('calendar') +esc(dt(r.date))+' '+esc(r.time)+'</span><span>'+icon('device')+esc(r.device)+'</span><span>'+icon('clock')+(r.remote&&!r.durationKnown?'--:--':fmt(r.duration))+'</span></div><div class="player"><div class="audio-label"><span>音频播放</span><span class="tag">'+(r.url?'服务器音频 · 示意波形':'音频尚未验证')+'</span></div><div class="waveform" id="waveform" role="slider" tabindex="0" aria-label="播放进度" aria-valuemin="0" aria-valuemax="'+r.duration+'" aria-valuenow="'+Math.floor(state.seconds)+'">'+waveBars(r)+'<span class="playhead" id="playhead" style="left:'+Math.min(99.8,100*state.seconds/Math.max(1,r.duration))+'%"></span></div><div class="time-line"><strong id="currentTime">'+fmt(state.seconds)+'</strong><span>'+(r.remote&&!r.durationKnown?'--:--':fmt(r.duration))+'</span></div><div class="controls"><button class="speed-button" data-act="speed" title="播放速度">'+String(state.speed)+'×</button><button class="control" data-act="rewind" title="后退 15 秒" aria-label="后退 15 秒">'+icon('skipback')+'</button><button class="play-button" data-act="play" id="playBtn" title="'+(state.playing?'暂停':'播放')+'" aria-label="'+(state.playing?'暂停':'播放')+'">'+icon(state.playing?'pause':'play')+'</button><button class="control" data-act="forward" title="前进 15 秒" aria-label="前进 15 秒">'+icon('skipforward')+'</button><button class="control" data-act="download" title="下载原音" aria-label="下载原音">'+icon('download')+'</button></div></div>'+detailTabs(r)+'<div class="detail-tab-content">'+detailTabPanel(r,state.detailTab)+'</div></section>'}
-function detailTabPanel(r,tab,preview=false){return tab==='summary'?summaryPanel(r):tab==='transcript'?transcriptPanel(r,preview):fileInfo(r)}
+
+function validateRecordingImages(value,r){
+ if(!Array.isArray(value?.items)||value.items.length>1)return null;
+ if(!value.items.length)return [];
+ const group=value.items[0],id=identity(r);
+ if(!group||group.record_id!==id.record_id||!/^[a-f0-9]{64}$/.test(group.document_id)||!Array.isArray(group.pages)||group.pages.length<1||group.pages.length>100||
+   !Array.isArray(group.native_marks)||group.native_marks.length!==group.pages.length||
+   group.pages.some((p,i)=>p.ordinal!==i||typeof p.relative_path!=='string'||!p.relative_path.endsWith('_rec.jpg'))||
+   !['stored','pending'].includes(group.state))return null;
+ return value.items;
+}
+function recordingImagesPanel(r,summary=false,preview=false){
+ const groups=r?.recordImages;
+ if(!Array.isArray(groups)||!groups.length||!r.remote)return '';
+ const group=groups[0],dev=identity(r).device_id;
+ if(!/^[a-f0-9]{32}$/.test(dev)||!/^[a-f0-9]{64}$/.test(group.document_id))return '';
+ const raw=Array.isArray(group.raw_pages)?group.raw_pages:[];
+ const cards=group.pages.map((p,i)=>{
+  const url='/v1/admin/images/original?device_id='+encodeURIComponent(dev)+'&amp;document_id='+encodeURIComponent(group.document_id)+'&amp;ordinal='+i;
+  const picture=group.state==='stored'&&!preview?'<a href="'+url+'" target="_blank" rel="noopener noreferrer"><img src="'+url+'" alt="录音插图 '+(i+1)+'" loading="lazy" decoding="async"></a>':'<span class="muted">原图'+(preview?'':'待同步')+'</span>';
+  return '<figure class="recording-image">'+picture+'<figcaption>插图 '+(i+1)+' · 时间待核实</figcaption>'+(!summary&&typeof raw[i]==='string'?'<pre>'+esc(raw[i])+'</pre>':'')+'</figure>';
+ }).join('');
+ const supplemental=summary&&group.image_summary?'<div class="recording-image-summary">'+safeMarkdown(group.image_summary)+'</div>':'';
+ return '<section class="recording-images"><h3>录音插图'+(summary?' · 图片内容补充':'')+'</h3><p class="muted">原厂时间标记已保留，时间单位尚待真机校验，暂按原始页序展示。</p>'+supplemental+'<div class="recording-image-grid">'+cards+'</div></section>';
+}
+
+function detailTabPanel(r,tab,preview=false){return tab==='summary'?summaryPanel(r)+recordingImagesPanel(r,true,preview):tab==='transcript'?transcriptPanel(r,preview)+recordingImagesPanel(r,false,preview):fileInfo(r)}
 function fileInfo(r){return cloudFileInfo(r)}
 function detailTabs(r){return '<div class="detail-tabs" role="tablist" aria-label="录音详情">'+recordingDetailTabs.map(([id,label])=>{const active=state.detailTab===id;const button='<button class="detail-tab '+(active?'active':'')+'" role="tab" aria-selected="'+active+'" aria-controls="'+id+'-panel" data-detail-tab="'+id+'">'+label+'</button>';return id==='summary'?'<div class="summary-tab-group '+(active?'active':'')+'" role="presentation">'+button+'<button class="summary-dropdown" data-act="choose-template" aria-label="选择总结模板" title="选择总结模板" aria-haspopup="dialog">'+icon('down','tiny')+'</button></div>':button}).join('')+'</div>'}
 function transcriptPanel(r,preview=false){

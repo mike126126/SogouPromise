@@ -134,11 +134,14 @@ async function refreshDetail(r){
   const result=await apiCall('/v1/admin/records/processing?'+query(r));
   let transcript=null;
   if(result.transcript_revision>0)transcript=await apiCall('/v1/admin/records/transcript?'+query(r));
+  let photos=null;
+  try{const linked=await apiCall('/v1/admin/images/record?'+query(r));photos=validateRecordingImages(linked,r)}catch(e){/* Legacy servers and temporarily unavailable storage do not block audio. */}
   const templateAtRequest=serverTemplate(r.summaryTemplate);
   const prefs=await apiCall('/v1/admin/pwa/preferences?'+query(r)+'&template='+encodeURIComponent(templateAtRequest));
   if(epoch!==remoteEpoch||seq!==detailSeq||!session)return;
   const current=records.find(x=>x.id===r.id);
   if(!current||current.transcript?.draft)return;
+  current.recordImages=photos;
   current.processing=result;applyProcessingBadges(current,result.jobs);current.detailError='';current.summaryDoneByTemplate={...current.summaryDoneByTemplate,[templateAtRequest]:prefs.done||[]};if(serverTemplate(current.summaryTemplate)===templateAtRequest)current.summaryDone=prefs.done||[];
   current.transcriptRevision=transcript?.revision||0;
   current.transcript=transcript?{source:transcript.source,status:transcript.source==='manual'?'reviewed':'ready',segments:Array.isArray(transcript.segments)&&transcript.segments.length?transcript.segments:textSegments(transcript.text)}:null;
