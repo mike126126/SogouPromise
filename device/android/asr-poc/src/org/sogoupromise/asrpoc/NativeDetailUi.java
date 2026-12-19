@@ -82,6 +82,7 @@ final class NativeDetailUi {
         final Handler handler=new Handler(Looper.getMainLooper());
         final String originalLabel;final CharSequence originalTips;
         final NativeSummaryPicker summaryPicker;
+        final NativeRecordTabs recordTabs;
         boolean closed,reading,owned,preparing;long submittedAt;Key key;State state;
         boolean projecting;
         final Runnable tick=this::poll;
@@ -95,6 +96,7 @@ final class NativeDetailUi {
             originalLabel=r.getResources().getString(TRANS_TEXT);
             if(!"立即转写".equals(originalLabel.trim()))throw new IOException("Unexpected transfer label");
             originalTips=tips.getText();
+            recordTabs=new NativeRecordTabs(a,root,bar,list);
             summaryPicker=new NativeSummaryPicker(a,root,list,new NativeSummaryPicker.Source(){
                 @Override public String identity()throws Exception{Key k=current();return k==null?null:k.id+"\n"+k.path+"\n"+k.size+"\n"+k.mtime;}
                 @Override public HistoryImport.Entry resolve(String id)throws Exception{
@@ -108,7 +110,7 @@ final class NativeDetailUi {
             });
         }
         void start(){handler.post(tick);}
-        void close(){closed=true;handler.removeCallbacksAndMessages(null);summaryPicker.close();removeTranscript();}
+        void close(){closed=true;handler.removeCallbacksAndMessages(null);summaryPicker.close();recordTabs.close();removeTranscript();}
         boolean live(){
             PowerManager pm=(PowerManager)a.getSystemService(Context.POWER_SERVICE);
             return !closed&&!a.isFinishing()&&!a.isDestroyed()&&root.isAttachedToWindow()&&root.isShown()
@@ -147,17 +149,17 @@ final class NativeDetailUi {
             if(!live())return;
             try{
                 summaryPicker.bind();
-                if(!canOwn()&&!NativeTranscriptProjection.isProjected(fragment))return;
+                if(!canOwn()&&!NativeTranscriptProjection.isProjected(fragment)&&!recordTabs.attached())return;
                 if(!owned&&canOwn())bind();
                 Key now=current();
                 if(now==null){
-                    key=null;state=null;preparing=false;removeTranscript();
+                    recordTabs.reset();key=null;state=null;preparing=false;removeTranscript();
                     setTextIfChanged(button,originalLabel);setTextIfChanged(tips,"本地中文转写 · 等待有效录音");return;
                 }
-                if(!now.same(key)){key=now;state=null;preparing=false;removeTranscript();}
+                if(!now.same(key)){recordTabs.reset();key=now;state=null;preparing=false;removeTranscript();}
                 // A confirmed local result is immutable in this pairing-only build.
                 // Do not reparse a long transcript and scan every historical job every 2s.
-                if(state!=null&&"done".equals(state.phase)&&now.matches(state.entry)){render();return;}
+                if(state!=null&&"done".equals(state.phase)&&now.matches(state.entry)){if(recordTabs.attached())recordTabs.bind(state.entry,true);else render();return;}
                 if(reading)return;
                 reading=true;final Key snapshot=now;
                 Thread worker=new Thread(()->{
@@ -265,6 +267,7 @@ final class NativeDetailUi {
                 projecting=true;
                 if(NativeTranscriptProjection.display(fragment,state.report,key.id,state.entry.duration)){
                     marker("native-paragraph-preview.txt","session_id="+key.id+" projection_submitted");
+                    recordTabs.bind(state.entry,true);
                 }
             }catch(Throwable e){log("Native transcript projection refused: "+e.getClass().getSimpleName());}
             finally{projecting=false;}

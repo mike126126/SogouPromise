@@ -132,7 +132,7 @@ final class NativeDocumentDetail {
         void close(){closed=true;MAIN.removeCallbacks(tick);if(content!=null&&content.getParent() instanceof ViewGroup)((ViewGroup)content.getParent()).removeView(content);}
         void poll(){
             scheduled=false;if(closed)return;
-            if(!live()){schedule();return;}
+            if(!live())return;
             try{
                 Snapshot s=snapshot(owner);
                 if(s==null){schedule();return;}
@@ -168,6 +168,7 @@ final class NativeDocumentDetail {
             if(result!=null&&"done".equals(result.optString("processing"))){
                 renderResult();return;
             }
+            if(result!=null&&"stored".equals(result.optString("state"))&&!"blocked".equals(result.optString("processing"))){fetch(false);return;}
             fetch(true);
         }
         void fetch(boolean extract){
