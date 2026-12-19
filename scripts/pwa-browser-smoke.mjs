@@ -138,7 +138,7 @@ try{
  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
  await click('.mobile-nav [data-nav=library]');
  assert(await evaluate("(()=>{const e=document.querySelector('.search'),p=document.querySelector('.list-panel'),r=e.getBoundingClientRect(),b=p.getBoundingClientRect(),s=getComputedStyle(e);return s.outlineStyle==='none'&&s.borderTopWidth==='0px'&&s.boxShadow==='none'&&parseFloat(s.borderRadius)>=45&&r.top>=b.top-.5&&r.left>=b.left-.5&&r.right<=b.right+.5})()"),'mobile borderless search fully contained in the list panel');
- assert(await evaluate("document.querySelectorAll('.mobile-nav [data-nav]').length===3&&document.querySelectorAll('.bound-mini button').length===1"));
+ assert(await evaluate("document.querySelectorAll('.mobile-nav [data-nav]').length===4&&document.querySelectorAll('.bound-mini button').length===1"));
  assert(await evaluate("(()=>{const r=document.querySelector('.record'),h=r.querySelector('.record-heading').getBoundingClientRect(),m=r.querySelector('.record-meta').getBoundingClientRect(),i=r.querySelector('.record-meta-info').getBoundingClientRect(),b=[...r.querySelectorAll('.record-transcript-status')].map(e=>e.getBoundingClientRect());return Math.abs(h.right-m.right)<1&&i.top>=h.bottom&&b.every(x=>Math.abs(x.top+x.height/2-i.top-i.height/2)<2)&&r.getBoundingClientRect().height>=73})()"),'mobile record metadata occupies full available width on one line without a reduced minimum row height');
  assert(await evaluate(`(()=>{const r=records[0],old={...r};try{
   for(const [asr,proof,summary] of [['running','',''],['done','running',''],['done','done','running']]){
@@ -151,7 +151,7 @@ try{
  assert(await evaluate("(()=>{const original=remoteDevices;try{remoteDevices=Array.from({length:4},()=>({...original[0]}));render(true);const imgs=[...document.querySelectorAll('.bound-mini img')],rs=imgs.map(i=>i.getBoundingClientRect());return imgs.length===3&&imgs.every(i=>i.getAttribute('src')==='device-e1.webp')&&rs.every((r,i)=>r.height>2*r.width&&(i===0||r.left>rs[i-1].right))}finally{remoteDevices=original;render(true)}})()"),'up to three authentic tall recorder photos');
  assert(await evaluate(`(async()=>{
    const touch=(target,type,x,y)=>target.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,isPrimary:true,pointerType:'touch',pointerId:7,clientX:x,clientY:y}));
-   const selector=()=>state.page==='library'?'.list-body':state.page==='devices'?'.device-scroll':'.settings-scroll';
+   const selector=()=>state.page==='library'?'.list-body':state.page==='images'?'.image-library':state.page==='devices'?'.device-scroll':'.settings-scroll';
    const swipe=async(dx,dy,expect,check=false)=>{
      const p=document.querySelector(selector()),target=p.querySelector('.record')||p,old=state.page+':'+state.filter;
      touch(target,'pointerdown',200,350);touch(target,'pointermove',200+dx/2,350+dy/2);
@@ -161,9 +161,10 @@ try{
        if(g.next.page!==state.page&&!(Math.abs(pos-navIndex(state.page))>0&&Math.abs(pos-navIndex(g.next.page))>0))return false;
      }
      touch(target,'pointerup',200+dx,350+dy);await new Promise(r=>setTimeout(r,290));
+     if(state.page==='images'){for(let i=0;i<60&&imageLibrary.busy;i++)await new Promise(r=>setTimeout(r,25))}
      return (state.page==='library'?state.filter:state.page)===expect&&!state.mobileDetail&&!document.querySelector('.swipe-preview-host')&&!tabSwipe;
    };
-   return await swipe(-140,2,'device',true)&&await swipe(-140,2,'local',true)&&await swipe(-140,2,'fav',true)&&await swipe(-140,2,'devices',true)&&await swipe(-140,2,'settings',true)&&await swipe(-140,2,'all',true)&&await swipe(140,2,'settings',true)&&await swipe(140,2,'devices',true)&&await swipe(140,2,'fav',true)&&await swipe(140,2,'local')&&await swipe(0,110,'local')&&await swipe(20,1,'local')&&await swipe(140,2,'device')&&await swipe(140,2,'all')&&getComputedStyle(document.querySelector('.list-body')).touchAction.includes('pan-y');
+   return await swipe(-140,2,'device',true)&&await swipe(-140,2,'local',true)&&await swipe(-140,2,'fav',true)&&await swipe(-140,2,'images',true)&&await swipe(-140,2,'devices',true)&&await swipe(-140,2,'settings',true)&&await swipe(-140,2,'all',true)&&await swipe(140,2,'settings',true)&&await swipe(140,2,'devices',true)&&await swipe(140,2,'images',true)&&await swipe(140,2,'fav',true)&&await swipe(140,2,'local')&&await swipe(0,110,'local')&&await swipe(20,1,'local')&&await swipe(140,2,'device')&&await swipe(140,2,'all')&&getComputedStyle(document.querySelector('.list-body')).touchAction.includes('pan-y');
  })()`),'mobile library and main navigation follow finger, cycle both ways, and snap or cancel');
 
  assert(await evaluate("(()=>{const l=document.querySelector('.mobile-nav').getBoundingClientRect(),r=document.querySelector('.mobile-import').getBoundingClientRect();return l.right<r.left&&r.left-l.right>=20&&Math.abs(l.bottom-r.bottom)<2})()"),'floating navigation is separate and aligned');
@@ -172,6 +173,16 @@ try{
  assert(await evaluate("(()=>{const nav=getComputedStyle(document.querySelector('.mobile-nav')),imp=getComputedStyle(document.querySelector('.mobile-import'));return imp.borderTopWidth==='0px'&&imp.boxShadow==='none'&&imp.backdropFilter===nav.backdropFilter&&imp.backgroundImage.includes('rgba')})()"),'borderless orange import glass without rim or glow');
  // Populate the visible list with harmless DOM-only copies to exercise actual scrolling.
  assert(await evaluate("(()=>{const p=document.querySelector('.list-body'),l=document.querySelector('#recordList'),first=l.querySelector('.record'),headers=['.intro h1','.bound-mini','.search','.list-filter'].map(x=>document.querySelector(x)),before=headers.map(x=>x.getBoundingClientRect().top),copies=Array.from({length:24},()=>first.cloneNode(true));l.append(...copies);p.scrollTop=400;const ok=getComputedStyle(p).scrollbarWidth==='none'&&p.scrollTop>0&&document.querySelector('.main').scrollTop===0&&headers.every((x,i)=>Math.abs(x.getBoundingClientRect().top-before[i])<1);copies.forEach(x=>x.remove());p.scrollTop=0;return ok})()"),'mobile library full header remains fixed');
+ await click('.mobile-nav [data-nav=images]');await waitText('暂无云端图片文档');
+ assert(await evaluate(`(()=>{const previous=imageLibrary;try{
+  const e={device_id:'1'.repeat(32),document_id:'2'.repeat(64),title:'图片测试 <script>',date:'2026.12/12.19',page_count:2};
+  imageLibrary={...previous,detail:{entry:e,status:{document_id:e.document_id,state:'stored',processing:'done',summary:'**智能图片总结**',raw_pages:['第一行\\n第二行 <script>','第二页原文'],stored_pages:[0,1]},pages:[{ordinal:0,relative_path:'2026.12/12.19/20261219_213751_238_doc.jpg'},{ordinal:1,relative_path:'2026.12/12.19/20261219_213752_239_doc.jpg'}]},tab:'summary',preview:-1};
+  render(true);
+  if(document.querySelector('.image-content strong')?.textContent!=='智能图片总结'||document.querySelector('.image-detail h2')?.textContent!==e.title)return false;
+  document.querySelector('[data-image-act=raw]').click();
+  return document.querySelectorAll('.image-raw-page').length===2&&document.querySelector('.image-raw-page pre')?.textContent==='第一行\\n第二行 <script>'&&!document.querySelector('.image-content script')&&document.querySelectorAll('.image-page-button').length===2;
+ }finally{imageLibrary=previous;render(true)}})()`),'image library keeps original text and page order with safe rendering');
+ await click('.mobile-nav [data-nav=library]');
  await click('.mobile-nav [data-nav=devices]');await waitText('绑定设备');
  assert(await evaluate("(()=>{const p=document.querySelector('.device-scroll'),h=document.querySelector('.intro'),before=h.getBoundingClientRect().top,grid=p.querySelector('.device-grid'),card=grid.querySelector('.device-compact-card'),copies=Array.from({length:8},()=>card.cloneNode(true));grid.append(...copies);p.scrollTop=250;const ok=getComputedStyle(p).scrollbarWidth==='none'&&p.scrollTop>0&&Math.abs(h.getBoundingClientRect().top-before)<1&&!Array.from(p.querySelectorAll('h2')).some(x=>x.textContent==='搜狗录音笔 E1');copies.forEach(x=>x.remove());p.scrollTop=0;return ok})()"),'mobile devices full header remains fixed and redundant heading removed');
  await click('.mobile-nav [data-nav=library]');

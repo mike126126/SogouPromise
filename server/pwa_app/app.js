@@ -201,7 +201,7 @@ function imageLibraryPage(preview=false){
  }
  return '<div class="main-inner image-library">'+intro('图片文档','独立拍照识字文档及其原文本、智能总结。')+(m.error?'<p class="image-error" role="alert">'+esc(m.error)+'</p>':'')+content+'</div>';
 }
-function imageRender(){if(session&&state.page==='images'&&!dialog.open)render(true)}
+function imageRender(){if(!session||state.page!=='images'||dialog.open)return;if(tabSwipe){setTimeout(imageRender,300);return}render(true)}
 async function loadImageLibrary(offset=0){
  if(!session||state.page!=='images')return;
  const seq=++imageSequence,epoch=remoteEpoch;
