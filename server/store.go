@@ -107,6 +107,8 @@ func openStore(root string)(*store,error){
  if _,e=tx.Exec(stageBSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(androidIngestSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(imageDocumentSchema);e!=nil{tx.Rollback();return fail(e)}
+ if _,e=tx.Exec(imageAISchema);e!=nil{tx.Rollback();return fail(e)}
+ if _,e=tx.Exec("INSERT OR IGNORE INTO image_ai_jobs(device_id,document_id) SELECT device_id,document_id FROM image_documents WHERE state='stored'");e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec("CREATE TABLE IF NOT EXISTS sync_settings (id INTEGER PRIMARY KEY CHECK(id=1), backup_original INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS record_primary(device_id TEXT NOT NULL,record_id TEXT NOT NULL,format TEXT NOT NULL CHECK(format IN ('mp3','wav','m4a','aac','flac')),PRIMARY KEY(device_id,record_id))");e!=nil{tx.Rollback();return fail(e)}
  if ver>0&&ver<12{
   if _,e=tx.Exec(`CREATE TABLE record_primary_v12(device_id TEXT NOT NULL,record_id TEXT NOT NULL,format TEXT NOT NULL CHECK(format IN ('mp3','wav','m4a','aac','flac')),PRIMARY KEY(device_id,record_id));

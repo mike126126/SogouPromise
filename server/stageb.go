@@ -44,7 +44,7 @@ type stageB struct {
  remote remoteBackend
  ai recordingAI
  tencent *tencentASR
- asrModel,chatModel,summaryModel string
+ asrModel,chatModel,summaryModel,visionModel string
  nextMetadata time.Time
 }
 func configureStageB(s *store)(*stageB,error){
@@ -275,7 +275,8 @@ func(b *stageB) storageStep(ctx context.Context)(bool,error){
 }
 func(b *stageB) aiStep(ctx context.Context)(bool,error){
  if e:=b.discoverLocked();e!=nil{return false,e}
- return b.runAI(ctx)
+ if ok,e:=b.runAI(ctx);ok||e!=nil{return ok,e}
+ return b.imageStep(ctx)
 }
 func(b *stageB) loop(ctx context.Context){
  // Independent workers let WAV storage continue while a long ASR or chat

@@ -25,7 +25,7 @@ type webProviderConfig struct{
  PathStyle bool
  Secondary *webProviderConfig
  Access,Secret,Bucket,Prefix,Physical,Endpoint string
- AIKey,ASR,Proofread,Summary string
+ AIKey,ASR,Proofread,Summary,Vision string
  TencentID,TencentKey string
  TencentOrigin string
  LiveEnabled bool
@@ -131,7 +131,8 @@ func(c webProviderConfig) stage(s *store)(*stageB,error){
  if c.AIKey!=""{
   if !validSecret(c.AIKey)||!supportedASR(c.ASR)||!validModel(c.Proofread)||!validModel(c.Summary){return nil,errors.New("invalid AI settings")}
   b.ai=&siliconClient{key:c.AIKey,asrModel:c.ASR,chatModel:c.Proofread,http:providerClient(),base:"https://api.siliconflow.cn/v1"}
-  b.asrModel=c.ASR;b.chatModel=c.Proofread;b.summaryModel=c.Summary
+  b.asrModel=c.ASR;b.chatModel=c.Proofread;b.summaryModel=c.Summary;b.visionModel=c.Vision
+  if c.Vision!=""&&!validModel(c.Vision){return nil,errors.New("invalid vision model")}
   if c.ASR==tencentModel&&(!validSecret(c.TencentID)||!validSecret(c.TencentKey)){return nil,errors.New("腾讯云密钥缺失")};if validSecret(c.TencentID)&&validSecret(c.TencentKey){var origin string;if fnosStorageEnabled(){origin=c.TencentOrigin;if !validOrigin(origin){return nil,errors.New("腾讯云录音识别需要可信 HTTPS 地址")}}else if e=s.db.QueryRow("SELECT origin FROM web_install WHERE id=1").Scan(&origin);e!=nil{return nil,e};b.tencent=&tencentASR{c.TencentID,c.TencentKey,origin,providerClient()}}
  }
  return b,nil
@@ -156,6 +157,7 @@ type webProviderRequest struct{
  AIKey string `json:"api_key"`
  ASR string `json:"asr"`
  TextModel string `json:"text_model"`
+ Vision *string `json:"vision_model"`
  Proofread string `json:"proofread"`
  Summary string `json:"summary"`
  Consent bool `json:"consent"`
@@ -183,6 +185,7 @@ func(t *webRuntime) writeProviderStatus(w http.ResponseWriter){
   info["dual_storage"]=true;info["primary"]=storageDescription(active);info["secondary"]=storageDescription(standby);info["replica_pending"]=n;info["primary_missing"]=m;info["storage_warning"]=warning
  }
  if t.s.phaseB!=nil{if known,unknown,pending,e:=t.s.phaseB.originalNameStatus();e==nil{info["original_names_known"]=known;info["original_names_unknown"]=unknown;info["original_name_copies_pending"]=pending}}
+ info["vision_model"]=t.cfg.Vision
  if t.cfg.Proofread==t.cfg.Summary{info["text_model"]=t.cfg.Proofread}else{info["legacy_text_models"]=true}
  if mode=="local"{
   d:=cfg.localBackend(t.s)
@@ -297,6 +300,7 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
   asr,e:=lookup(ctx,c.AIKey,"speech-to-text");if e!=nil{http.Error(w,"语音识别模型："+e.Error(),422);return}
   if v.Action=="ai_models"{writeJSON(w,map[string]any{"chat":chat,"asr":asr});return}
   if e=validateAICatalog(v,asr,chat);e!=nil{http.Error(w,e.Error(),400);return}
+  if v.Vision!=nil{if *v.Vision!=""&&(!validModel(*v.Vision)||!includesModel(chat,*v.Vision)){http.Error(w,"图片识别模型不在当前可用列表中",400);return};c.Vision=*v.Vision}
   if v.TencentID!=""{c.TencentID=v.TencentID};if v.TencentKey!=""{c.TencentKey=v.TencentKey};if v.ASR==tencentModel&&(!validSecret(c.TencentID)||!validSecret(c.TencentKey)){http.Error(w,"请填写腾讯云 SecretId 和 SecretKey",400);return};c.LiveEnabled=v.LiveEnabled
   if fnosStorageEnabled()&&validSecret(c.TencentID)&&validSecret(c.TencentKey){if strings.HasPrefix(origin,"https://"){c.TencentOrigin=origin};if !validOrigin(c.TencentOrigin){http.Error(w,"腾讯云文件识别需要先通过可信 HTTPS 地址配置",422);return}}
   c.ASR=v.ASR;c.Proofread=unifiedTextModel(v);c.Summary=c.Proofread
@@ -317,6 +321,8 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
   t.writeProviderStatus(w);return
  }
  old:=t.cfg
+ // Image copy topology is immutable until image migration/replica repair is implemented.
+ if v.Action=="secondary_save"||v.Action=="storage_disable_secondary"{var n int;if e:=s.db.QueryRow("SELECT count(*) FROM image_documents WHERE state<>'deleted'").Scan(&n);e!=nil||n>0{http.Error(w,"存在图片文档，暂不能增减副存储；请先完成图片存储迁移。",409);return}}
  if v.Action=="storage_switch"||v.Action=="storage_disable_secondary"{
   d,ok:=s.phaseB.remote.(*dualStore);if !ok{http.Error(w,"双存储不可用",409);return}
   a,b,_,e:=d.roles();if e!=nil{http.Error(w,"存储状态异常",500);return}
@@ -329,7 +335,7 @@ func(t *webRuntime) providerChange(w http.ResponseWriter,r *http.Request,origin 
   }
   var deletes int
   if e=s.db.QueryRow("SELECT count(*) FROM remote_assets a JOIN record_library l USING(device_id,record_id) WHERE l.cloud_deleted<>0 AND a.state<>'deleted'").Scan(&deletes);e!=nil||deletes>0{http.Error(w,"尚有待删除文件，暂不可停用副存储",409);return}
-  if a.target!=c.target(){v:=*c.Secondary;v.AIKey=c.AIKey;v.ASR=c.ASR;v.Proofread=c.Proofread;v.Summary=c.Summary;v.TencentID=c.TencentID;v.TencentKey=c.TencentKey;v.TencentOrigin=c.TencentOrigin;v.LiveEnabled=c.LiveEnabled;c=v}
+  if a.target!=c.target(){v:=*c.Secondary;v.AIKey=c.AIKey;v.ASR=c.ASR;v.Proofread=c.Proofread;v.Summary=c.Summary;v.Vision=c.Vision;v.TencentID=c.TencentID;v.TencentKey=c.TencentKey;v.TencentOrigin=c.TencentOrigin;v.LiveEnabled=c.LiveEnabled;c=v}
   c.Secondary=nil
  }
  b,e:=c.stage(s);if e!=nil{http.Error(w,"invalid provider settings",400);return}

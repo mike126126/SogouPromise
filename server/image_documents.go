@@ -59,6 +59,7 @@ type imageDocumentStatus struct{
  Document string `json:"document_id"`
  State string `json:"state"`
  Stored []int `json:"stored_pages"`
+ imageResultView
 }
 var imageDocPathPattern=regexp.MustCompile(`^([0-9]{4})\.([0-9]{2})/([0-9]{2})\.([0-9]{2})/([0-9]{8})_([0-9]{6})_[0-9]{3}_doc\.jpg$`)
 func imageDocPathValid(rel string)bool{
@@ -136,13 +137,14 @@ func imageRemove(ctx context.Context,target imageTarget,rel string,p imageDocume
  }
  return errors.New("unsupported image storage")
 }
-func (s *store) imageStatus(dev,id string)(imageDocumentStatus,error){
+func (s *store) imageStatus(dev,id string,detail bool)(imageDocumentStatus,error){
  out:=imageDocumentStatus{Document:id,Stored:[]int{}}
  if e:=s.db.QueryRow("SELECT state FROM image_documents WHERE device_id=? AND document_id=?",dev,id).Scan(&out.State);e!=nil{return out,e}
  rows,e:=s.db.Query("SELECT ordinal FROM image_document_pages WHERE device_id=? AND document_id=? AND stored=1 ORDER BY ordinal",dev,id)
  if e!=nil{return out,e};defer rows.Close()
  for rows.Next(){var n int;if e=rows.Scan(&n);e!=nil{return out,e};out.Stored=append(out.Stored,n)}
- return out,rows.Err()
+ e=rows.Err();rows.Close();if e!=nil{return out,e}
+ out.imageResultView,e=s.imageResult(dev,id,out.State,detail);return out,e
 }
 func (s *store) imageRegister(m imageDocumentManifest,targets string)error{
  raw,e:=json.Marshal(m);if e!=nil{return e}
@@ -197,6 +199,7 @@ func (s *store) imageUpload(ctx context.Context,r *http.Request,w http.ResponseW
  tx,e:=s.db.Begin();if e!=nil{return e};defer tx.Rollback()
  if _,e=tx.Exec("UPDATE image_document_pages SET stored=1 WHERE device_id=? AND document_id=? AND ordinal=?",m.Device,m.Document,p.Ordinal);e!=nil{return e}
  if _,e=tx.Exec("UPDATE image_documents SET state='stored' WHERE device_id=? AND document_id=? AND state='pending' AND NOT EXISTS(SELECT 1 FROM image_document_pages WHERE device_id=? AND document_id=? AND stored=0)",m.Device,m.Document,m.Device,m.Document);e!=nil{return e}
+ if _,e=tx.Exec("INSERT OR IGNORE INTO image_ai_jobs(device_id,document_id) SELECT device_id,document_id FROM image_documents WHERE device_id=? AND document_id=? AND state='stored'",m.Device,m.Document);e!=nil{return e}
  return tx.Commit()
 }
 func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
@@ -212,10 +215,12 @@ func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
  case "register":
   if r.Method!="POST"||readBoundedJSON(w,r,&input,128<<10)!=nil||!input.valid(){libraryFail(w,liberr(400,"invalid_manifest","Invalid document manifest."));return}
   dev,id=input.Device,input.Document
- case "status":
+ case "status","detail":
   if r.Method!="GET"{libraryFail(w,liberr(405,"method_not_allowed","GET required."));return}
  case "page":
   if r.Method!="PUT"{libraryFail(w,liberr(405,"method_not_allowed","PUT required."));return}
+ case "retry":
+  if r.Method!="POST"{libraryFail(w,liberr(405,"method_not_allowed","POST required."));return}
  case "delete":
   if r.Method!="POST"||q.Get("confirm")!="cloud"{libraryFail(w,liberr(400,"confirm_cloud_delete","Explicit cloud deletion required."));return}
  default:http.NotFound(w,r);return
@@ -223,10 +228,17 @@ func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
  s.mu.Lock()
  if !validHex(dev,16)||!s.deviceOK(r,dev){s.mu.Unlock();libraryFail(w,liberr(401,"device_required","Device token invalid or revoked."));return}
  if !validHex(id,32){s.mu.Unlock();libraryFail(w,liberr(400,"invalid_document","Invalid document ID."));return}
- if action=="status"{
-  out,e:=s.imageStatus(dev,id);s.mu.Unlock()
+ if action=="status"||action=="detail"{
+  out,e:=s.imageStatus(dev,id,action=="detail");s.mu.Unlock()
   if errors.Is(e,sql.ErrNoRows){e=liberr(404,"document_not_found","Document not found.")}
   if e!=nil{libraryFail(w,e);return};writeJSON(w,out);return
+ }
+ if action=="retry"{
+  if s.phaseB==nil||s.phaseB.documentAI()==nil{s.mu.Unlock();libraryFail(w,liberr(409,"image_ai_not_configured","Configure a vision model first."));return}
+  result,e:=s.db.Exec("UPDATE image_ai_jobs SET state='queued',attempts=0,next_at=0,error='' WHERE device_id=? AND document_id=? AND state='blocked' AND EXISTS(SELECT 1 FROM image_documents WHERE device_id=? AND document_id=? AND state='stored')",dev,id,dev,id)
+  if e!=nil{s.mu.Unlock();libraryFail(w,e);return}
+  n,e:=result.RowsAffected();if e!=nil||n!=1{s.mu.Unlock();libraryFail(w,liberr(409,"image_job_not_retryable","Document job cannot be retried."));return}
+  out,e:=s.imageStatus(dev,id,false);s.mu.Unlock();if e!=nil{libraryFail(w,e);return};writeJSON(w,out);return
  }
  if s.phaseB==nil||s.phaseB.remote==nil{s.mu.Unlock();libraryFail(w,liberr(503,"image_storage_unavailable","Configure permanent storage first."));return}
  targets,key,e:=imageTargets(s.phaseB.remote)
@@ -245,7 +257,14 @@ func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
    if e=s.imageUpload(r.Context(),r,w,m,m.Pages[i],targets);e!=nil{libraryFail(w,e);return}
   }else{
    if state=="deleted"{s.mu.Unlock();writeJSON(w,imageDocumentStatus{Document:id,State:"deleted",Stored:[]int{}});return}
-   _,e=s.db.Exec("UPDATE image_documents SET state='deleting' WHERE device_id=? AND document_id=?",dev,id)
+   tx,err:=s.db.Begin()
+   if err==nil{
+    _,err=tx.Exec("UPDATE image_documents SET state='deleting' WHERE device_id=? AND document_id=?",dev,id)
+    if err==nil{_,err=tx.Exec("DELETE FROM image_ai_jobs WHERE device_id=? AND document_id=?",dev,id)}
+    if err==nil{_,err=tx.Exec("DELETE FROM image_ocr_pages WHERE device_id=? AND document_id=?",dev,id)}
+    if err==nil{err=tx.Commit()};_ = tx.Rollback()
+   }
+   e=err
    s.mu.Unlock()
    if e!=nil{libraryFail(w,e);return}
    // A durable tombstone precedes every delete. Remove all exact original
@@ -262,6 +281,6 @@ func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
    if err!=nil{libraryFail(w,err);return}
   }
  }
- s.mu.Lock();out,e:=s.imageStatus(dev,id);s.mu.Unlock()
+ s.mu.Lock();out,e:=s.imageStatus(dev,id,false);s.mu.Unlock()
  if e!=nil{libraryFail(w,e);return};writeJSON(w,out)
 }

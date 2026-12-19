@@ -11,6 +11,9 @@ import (
  "strings"
  "testing"
 )
+type fakeDocumentAI struct{calls int}
+func(a *fakeDocumentAI) recognize(_ context.Context,raw []byte)(string,error){a.calls++;return "第"+string(rune('0'+a.calls))+"页原文\n",nil}
+func(a *fakeDocumentAI) summarize(_ context.Context,raw string)(imageSummary,error){if raw!="第1页原文\n\n\n第2页原文\n"{return imageSummary{},&providerError{"page_order_invalid",true}};return imageSummary{"智能文档标题","文档总结"},nil}
 func TestE2DocumentOriginalFilesAndDeletion(t *testing.T){
  root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
  if e:=adminFromStdin(root,testUser,false,strings.NewReader(testPass));e!=nil{t.Fatal(e)}
@@ -52,6 +55,12 @@ func TestE2DocumentOriginalFilesAndDeletion(t *testing.T){
  _,raw=p.request("GET",api+"status"+q,nil,tok,false,nil,200)
  v=decodeStageA[imageDocumentStatus](t,raw);if v.State!="stored"||len(v.Stored)!=2{t.Fatal(v)}
  for _,page:=range m.Pages{if !verifyObject(filepath.Join(d.path(),imageOriginalPath(dev,page)),page.Size,page.SHA){t.Fatal("original bytes or path changed")}}
+ ai:=&fakeDocumentAI{}
+ for i:=0;i<3;i++{if ok,e:=s.phaseB.imageStepWith(context.Background(),ai);e!=nil||!ok{t.Fatal(i,ok,e)}}
+ if ai.calls!=2{t.Fatal("unexpected OCR calls",ai.calls)}
+ _,raw=p.request("GET",api+"detail"+q,nil,tok,false,nil,200)
+ v=decodeStageA[imageDocumentStatus](t,raw)
+ if v.Processing!="done"||v.Title!="智能文档标题"||v.Summary!="文档总结"||len(v.Raw)!=2||v.Raw[0]!="第1页原文\n"||v.Raw[1]!="第2页原文\n"{t.Fatalf("bad image result %+v",v)}
  neighbor:=filepath.Join(d.path(),"搜狗 E2-"+dev,"2026.12/12.19/20261219_213750_interview.wav")
  if e=os.WriteFile(neighbor,[]byte("keep"),0600);e!=nil{t.Fatal(e)}
  p.request("GET",api+"status"+q,nil,other,false,nil,401)
@@ -59,6 +68,7 @@ func TestE2DocumentOriginalFilesAndDeletion(t *testing.T){
  p.request("POST",api+"delete"+q+"&confirm=cloud",nil,tok,false,nil,200)
  for _,page:=range m.Pages{if _,e=os.Stat(filepath.Join(d.path(),imageOriginalPath(dev,page)));!os.IsNotExist(e){t.Fatal("image not deleted",e)}}
  if _,e=os.Stat(neighbor);e!=nil{t.Fatal("neighbor deleted",e)}
+ var count int;if e=s.db.QueryRow("SELECT (SELECT count(*) FROM image_ai_jobs)+(SELECT count(*) FROM image_ocr_pages)").Scan(&count);e!=nil||count!=0{t.Fatal("OCR results retained",count,e)}
  p.request("POST",api+"register",m,tok,false,nil,410)
  send("0",data,410)
  p.request("POST",api+"delete"+q+"&confirm=cloud",nil,tok,false,nil,200)
