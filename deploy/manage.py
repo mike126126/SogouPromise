@@ -234,12 +234,23 @@ def store_lock(uid,gid):
         yield
     finally: os.close(fd)
 
+def private_audio_files(folder,uid,depth=0):
+    directory(folder,uid,True)
+    if depth>8: raise Refused("Unexpected audio directory depth")
+    files=[]
+    for p in folder.iterdir():
+        if stat.S_ISDIR(p.lstat().st_mode): files.extend(private_audio_files(p,uid,depth+1))
+        else: reg(p,uid,True);files.append(p)
+    return files
+
 def data_files(uid):
     directory(DATA,uid,True)
     objects=DATA/"objects";directory(objects,uid,True)
     files=[]
     for p in DATA.iterdir():
         if p.name in ("objects","server.lock"): continue
+        if p.name=="audio":
+            files.extend(private_audio_files(p,uid));continue
         # Preserve unknown regular top-level data too; refuse unexpected trees.
         reg(p,uid,True);files.append(p)
     for p in objects.iterdir():
@@ -272,7 +283,10 @@ def backup_locked(uid,gid,key):
     tmp=Path(tempfile.mkdtemp(prefix=".incomplete-",dir=BACKUPS))
     try:
         (tmp/"data").mkdir(mode=0o700);(tmp/"data/objects").mkdir(mode=0o700);(tmp/"config").mkdir(mode=0o700)
-        for p in files: shutil.copyfile(p,tmp/"data"/p.relative_to(DATA))
+        for p in files:
+            dest=tmp/"data"/p.relative_to(DATA)
+            dest.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+            shutil.copyfile(p,dest)
         for p in conf: shutil.copyfile(p,tmp/"config"/p.name)
         version=inspect_copy(tmp/"data/app.sqlite")
         manifest={"format":1,"release":key,"schema":version,"files":{}}
@@ -282,7 +296,8 @@ def backup_locked(uid,gid,key):
                 with p.open("rb") as f: os.fsync(f.fileno())
                 manifest["files"][str(p.relative_to(tmp))]={"size":p.stat().st_size,"sha256":digest(p)}
         atomic_bytes(tmp/"manifest.json",(json.dumps(manifest,indent=2)+"\n").encode())
-        for p in (tmp/"data/objects",tmp/"data",tmp/"config",tmp):fsyncdir(p)
+        for p in sorted((p for p in tmp.rglob("*") if p.is_dir()),key=lambda p:len(p.parts),reverse=True):fsyncdir(p)
+        fsyncdir(tmp)
         verify_backup(tmp)
         dest=BACKUPS/stamp
         os.rename(tmp,dest);fsyncdir(BACKUPS)
@@ -303,6 +318,8 @@ def verify_backup(path):
         directory(folder,0,True)
         for p in folder.iterdir():
             if p==path/"data/objects": continue
+            if p==path/"data/audio":
+                actual.update(str(f.relative_to(path)) for f in private_audio_files(p,0));continue
             reg(p,0,True);actual.add(str(p.relative_to(path)))
     if set(x.name for x in path.iterdir())!={"manifest.json","data","config"}:
         raise Refused("Unexpected backup root entry")
@@ -388,19 +405,24 @@ def change_release(args):
     binary_check(binary)
     if digest(binary)!=new: raise Refused("Release digest mismatch")
     old_schema=schema_version(release_binary(old));new_schema=schema_version(binary)
-    if new_schema!=old_schema: raise Refused("Schema change requires explicit migration; not automated")
+    migration=(args.action=="upgrade" and old_schema==13 and new_schema==14 and getattr(args,"allow_schema_upgrade",False))
+    if new_schema!=old_schema and not migration: raise Refused("Schema change requires explicit migration; 13 to 14 requires --allow-schema-upgrade")
     was=active()
     system("stop",SERVICE);stopped()
+    selected=False
     try:
         with store_lock(uid,gid):
             schema,_=backup_locked(uid,gid,old)
             if schema!=old_schema: raise Refused("Database schema does not match both releases")
+            selected=True
             select_release(new)
         system("start",SERVICE);check_health()
     except BaseException:
         # Same-schema binary rollback only. Never restore old database over
         # new user data or reverse external provider side effects.
         system("stop",SERVICE);stopped()
+        if migration and selected:
+            raise Refused("Schema upgrade interrupted; new release and verified backup retained. Do not start the old binary or restore an older database over new data.")
         with store_lock(uid,gid):
             select_release(old)
         if was: system("start",SERVICE);check_health()
@@ -443,6 +465,7 @@ def main():
     ap.add_argument("--release")
     ap.add_argument("--backup-id")
     ap.add_argument("--yes",action="store_true")
+    ap.add_argument("--allow-schema-upgrade",action="store_true",help="Explicitly permit 13 to 14; no automatic downgrade")
     args=ap.parse_args()
     if sys.platform!="linux" or os.geteuid()!=0: raise Refused("Linux root (sudo) and systemd required")
     os.umask(0o077)
