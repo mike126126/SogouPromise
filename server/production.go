@@ -154,6 +154,8 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.api.processing(w, r)
 	case "/v1/admin/records/transcript":
 		p.api.transcript(w, r)
+	case "/v3/device/content/templates", "/v3/device/content/record", "/v3/device/content/summary":
+		p.api.deviceContent(w, r)
 	case "/v1/admin/summary-templates":
 		p.api.templates(w, r)
 	case "/v1/admin/records/summary":
