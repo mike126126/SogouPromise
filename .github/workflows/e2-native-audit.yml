@@ -1,0 +1,16 @@
+name: E2 native interface audit tests
+on:
+  push:
+    branches: ['develop/android-asr-poc']
+    paths: ['device/android/tools/**', '.github/workflows/e2-native-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test VDEX parser and compile audit script
+        run: |
+          python3 -m py_compile device/android/tools/e2-native-audit.py
+          python3 device/android/tools/test_e2_native_audit.py
