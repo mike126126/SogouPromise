@@ -23,7 +23,7 @@ type store struct{
  storage *storagePolicy
  editSlots chan struct{}
 }
-const databaseSchemaVersion = 14
+const databaseSchemaVersion = 15
 const schemaSQL = `
 CREATE TABLE IF NOT EXISTS admin (
  id INTEGER PRIMARY KEY CHECK(id=1), username TEXT NOT NULL,
@@ -114,6 +114,8 @@ func openStore(root string)(*store,error){
  if _,e=tx.Exec(importSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(originalNameSchema);e!=nil{tx.Rollback();return fail(e)}
  if e=backfillImportedNames(tx);e!=nil{tx.Rollback();return fail(e)}
+ if _,e=tx.Exec(originalDateRepairSchema);e!=nil{tx.Rollback();return fail(e)}
+ if ver<15{if e=repairOriginalDatePaths(tx);e!=nil{tx.Rollback();return fail(e)}}
  if _,e=tx.Exec(dualStorageSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(tencentSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(audioMetadataSchema);e!=nil{tx.Rollback();return fail(e)}

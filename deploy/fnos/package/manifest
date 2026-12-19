@@ -1,5 +1,5 @@
 appname=sogoupromise
-version=0.15.7
+version=0.15.8
 display_name=搜狗之约
 desc=<p>搜狗之约是一个由录音笔爱好者发起的免费开源项目。它为失去官方云服务的搜狗智能录音笔重新提供录音同步、跨设备管理、语音转写、AI 校对、智能总结和私人云存档能力。</p><p>它不是简单地修复一个已经失效的 APP，也不是重新搭建搜狗原来的云服务，而是保留搜狗录音笔的原厂录音能力，为它构建一套可以由用户自己部署、自己控制、持续使用的现代化录音生态。</p><p><strong>有搜狗录音笔，它是一整套全新的智能录音生态；没有搜狗录音笔，它也是一款独立、专业的自托管 AI 语音笔记应用。</strong></p>
 source=thirdparty
@@ -15,4 +15,4 @@ service_port=${wizard_port}
 checkport=true
 ctl_stop=true
 disable_authorization_path=false
-changelog=保留录音原始文件名、逐存储完整性校验迁移、紧凑设备页面和硅基流动密钥更新提醒（候选）。
+changelog=修复原厂录音日期归档与历史文件名回补，显示迁移进度。

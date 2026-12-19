@@ -28,16 +28,27 @@ func(n *originalNaming) relative(id uploadIdentity,readyOnly bool)(string,error)
  var rel,name string;var ready int
  e:=n.s.db.QueryRow("SELECT a.relative_path,a.filename,COALESCE(l.ready,0) FROM asset_original_names a LEFT JOIN asset_name_layout l ON l.target=? AND l.device_id=a.device_id AND l.record_id=a.record_id AND l.format=a.format AND l.sha256=a.sha256 WHERE a.device_id=? AND a.record_id=? AND a.format=? AND a.sha256=?",n.target,id.Device,id.Record,id.Format,id.SHA).Scan(&rel,&name,&ready)
  if errors.Is(e,sql.ErrNoRows){return "",nil};if e!=nil{return "",e}
- if readyOnly&&ready==0{return "",nil}
+ if readyOnly&&ready==0{return n.previous(id,true)}
  if !validOriginalFilename(name,id.Format)||path.Base(rel)!=name||!safeNamedPath(rel){return "",errors.New("invalid stored audio path")}
  return rel,nil
 }
 func safeNamedPath(rel string)bool{
  if len(rel)>1024||path.IsAbs(rel)||path.Clean(rel)!=rel||strings.Contains(rel,"\\"){return false}
  parts:=strings.Split(rel,"/")
- if len(parts)<3||len(parts)>4{return false}
+ if len(parts)<3||len(parts)>5{return false}
  for _,p:=range parts{if p==""||p=="."||p==".."||strings.HasPrefix(p,".")||len(p)>255{return false}}
  return true
+}
+func(n *originalNaming) previous(id uploadIdentity,readyOnly bool)(string,error){
+ var rel string
+ q:="SELECT p.previous_path FROM asset_name_previous p WHERE p.device_id=? AND p.record_id=? AND p.format=? AND p.sha256=?"
+ args:=[]any{id.Device,id.Record,id.Format,id.SHA}
+ if readyOnly{q+=" AND EXISTS(SELECT 1 FROM asset_name_previous_ready r WHERE r.target=? AND r.device_id=p.device_id AND r.record_id=p.record_id AND r.format=p.format AND r.sha256=p.sha256)";args=append(args,n.target)}
+ e:=n.s.db.QueryRow(q,args...).Scan(&rel)
+ if errors.Is(e,sql.ErrNoRows){return "",nil}
+ if e!=nil{return "",e}
+ if !safeNamedPath(rel)||!validOriginalFilename(path.Base(rel),id.Format){return "",errors.New("invalid previous audio path")}
+ return rel,nil
 }
 func(n *originalNaming) markReady(id uploadIdentity)error{
  _,e:=n.s.db.Exec("INSERT INTO asset_name_layout(target,device_id,record_id,format,sha256,ready) VALUES(?,?,?,?,?,1) ON CONFLICT(target,device_id,record_id,format,sha256) DO UPDATE SET ready=1,attempts=0,next_at=0",n.target,id.Device,id.Record,id.Format,id.SHA)
@@ -101,23 +112,37 @@ func(n *originalNaming) rangeRead(ctx context.Context,b remoteBackend,id uploadI
  r,e:=read(rel)
  // A legacy read may race a completed migration. Re-read the durable
  // receipt once; never fall back to an unverified new path.
- if e!=nil&&rel==""{if next,er:=n.relative(id,true);er==nil&&next!=""{return read(next)}}
+ if e!=nil{if next,er:=n.relative(id,true);er==nil&&next!=rel&&next!=""{return read(next)}}
  return r,e
+}
+func removeNamedAudio(ctx context.Context,b remoteBackend,id uploadIdentity,rel string)error{
+ if rel==""{return nil}
+ switch d:=b.(type){
+ case *localAudioStore:
+  raw:=d.withRelative(rel);r,e:=raw.objectRoot(false)
+  if errors.Is(e,os.ErrNotExist){return nil};if e!=nil{return e}
+  leaf,e:=raw.objectName(id);if e!=nil{r.Close();return e}
+  _,e=r.Lstat(leaf);if e==nil{e=checkAudioFile(ctx,r,leaf,id.Bytes,id.SHA)}
+  r.Close();if e!=nil&&!errors.Is(e,os.ErrNotExist){return e}
+  if e=raw.remove(ctx,id);e!=nil{return e}
+  // Remove only empty, private app-managed directories. Never recurse.
+  if parent,er:=d.open();er==nil{
+   for dir:=path.Dir(rel);strings.Contains(dir,"/");dir=path.Dir(dir){
+    st,er:=parent.Lstat(dir);if er!=nil||!st.IsDir()||st.Mode().Perm()&0077!=0{break}
+    if er=parent.Remove(dir);er!=nil{break}
+    _=syncAudioDir(parent)
+   };parent.Close()
+  }
+  return nil
+ case *dogeStore:return d.removeNamedVerified(ctx,id,d.namedKey(id,rel))
+ }
+ return errors.New("unsupported named storage")
 }
 func(n *originalNaming) remove(ctx context.Context,b remoteBackend,id uploadIdentity)error{
  rel,e:=n.relative(id,false);if e!=nil{return e}
- if rel!=""{
-  // Named paths are human-visible. Never remove a foreign file with the
-  // same basename: verify the exact content before deleting it.
-  switch d:=b.(type){
-  case *localAudioStore:
-   raw:=d.withRelative(rel);r,er:=raw.objectRoot(false)
-   if er==nil{leaf,_:=raw.objectName(id);_,statErr:=r.Lstat(leaf);if statErr==nil{statErr=checkAudioFile(ctx,r,leaf,id.Bytes,id.SHA)};r.Close();if statErr!=nil&&!errors.Is(statErr,os.ErrNotExist){return statErr};if e=raw.remove(ctx,id);e!=nil{return e}}
-   if er!=nil&&!errors.Is(er,os.ErrNotExist){return er}
-  case *dogeStore:
-   if e=d.removeNamedVerified(ctx,id,d.namedKey(id,rel));e!=nil{return e}
-  }
- }
+ prev,e:=n.previous(id,false);if e!=nil{return e}
+ if e=removeNamedAudio(ctx,b,id,rel);e!=nil{return e}
+ if prev!=rel{if e=removeNamedAudio(ctx,b,id,prev);e!=nil{return e}}
  if e=removeLegacyAudio(ctx,b,id);e!=nil{return e}
  if e=os.Remove(replicaPath(n.s,id,"name-layout/"+n.target));e!=nil&&!errors.Is(e,os.ErrNotExist){return e}
  return nil
@@ -174,6 +199,7 @@ func(b *stageB) originalNameStep(ctx context.Context)(bool,error){
    e=b.s.db.QueryRow("SELECT count(*) FROM ai_jobs WHERE device_id=? AND record_id=? AND kind='asr' AND model='tencent/16k_zh' AND state IN ('running','retry')",id.Device,id.Record).Scan(&pending)
    if e==nil&&pending!=0{e=errors.New("waiting for active Tencent ASR")}
   }
+  if e==nil{var prev string;prev,e=n.previous(id,false);if e==nil{e=removeNamedAudio(ctx,backend,id,prev)}}
   if e==nil{e=removeLegacyAudio(ctx,backend,id)}
   if e==nil{e=os.Remove(replicaPath(n.s,id,"name-layout/"+n.target));if errors.Is(e,os.ErrNotExist){e=nil}}
   if e==nil{return true,n.markClean(id)}
@@ -181,4 +207,20 @@ func(b *stageB) originalNameStep(ctx context.Context)(bool,error){
   return true,n.retry(id)
  }
  return false,nil
+}
+
+func(b *stageB) originalNameStatus()(known,unknown,pending int,e error){
+ e=b.s.db.QueryRow("SELECT count(n.filename),count(*)-count(n.filename) FROM uploads u JOIN record_library l USING(device_id,record_id) LEFT JOIN asset_original_names n USING(device_id,record_id,format,sha256) WHERE u.receipt<>'' AND l.cloud_deleted=0").Scan(&known,&unknown)
+ if e!=nil{return}
+ targets:=[]remoteBackend{b.remote};dual,ok:=b.remote.(*dualStore)
+ if ok{targets=[]remoteBackend{dual.home.remote,dual.backup.remote}}
+ for _,backend:=range targets{
+  n:=originalNamingFor(backend);if n==nil{continue}
+  q:="SELECT count(*) FROM asset_original_names a JOIN remote_assets r USING(device_id,record_id,format,sha256) JOIN record_library v USING(device_id,record_id) LEFT JOIN asset_name_layout l ON l.target=? AND l.device_id=a.device_id AND l.record_id=a.record_id AND l.format=a.format AND l.sha256=a.sha256 WHERE r.state='verified' AND v.cloud_deleted=0 AND COALESCE(l.cleaned,0)=0"
+  args:=[]any{n.target}
+  if ok{q+=" AND EXISTS(SELECT 1 FROM storage_copies c WHERE c.target=? AND c.device_id=a.device_id AND c.record_id=a.record_id AND c.format=a.format AND c.sha256=a.sha256 AND c.verified=1)";args=append(args,n.target)}
+  var count int
+  if e=b.s.db.QueryRow(q,args...).Scan(&count);e!=nil{return};pending+=count
+ }
+ return
 }

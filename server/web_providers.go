@@ -182,6 +182,7 @@ func(t *webRuntime) writeProviderStatus(w http.ResponseWriter){
   active,standby:=cfg,*cfg.Secondary;if a.target!=cfg.target(){active,standby=standby,active};info["storage_mode"]=active.mode();info["bucket"]=active.Bucket;info["provider"]=active.Provider;info["endpoint"]=active.S3Endpoint;info["region"]=active.Region;info["path_style"]=active.PathStyle;cfg=active;mode=active.mode()
   info["dual_storage"]=true;info["primary"]=storageDescription(active);info["secondary"]=storageDescription(standby);info["replica_pending"]=n;info["primary_missing"]=m;info["storage_warning"]=warning
  }
+ if t.s.phaseB!=nil{if known,unknown,pending,e:=t.s.phaseB.originalNameStatus();e==nil{info["original_names_known"]=known;info["original_names_unknown"]=unknown;info["original_name_copies_pending"]=pending}}
  if t.cfg.Proofread==t.cfg.Summary{info["text_model"]=t.cfg.Proofread}else{info["legacy_text_models"]=true}
  if mode=="local"{
   d:=cfg.localBackend(t.s)

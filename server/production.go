@@ -122,6 +122,8 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.browser.text(w, r)
 	case "/v1/admin/logout":
 		p.browser.logout(w, r)
+	case "/v1/admin/original-names/recover":
+		p.api.recoverOriginalInventory(w,r)
 	case "/v1/admin/import":
 		p.api.importAudio(w, r)
 	case "/v1/admin/session":
