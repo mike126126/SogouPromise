@@ -180,7 +180,7 @@ function resetImageLibrary(){
 function imageIdentity(v){return /^[a-f0-9]{32}$/.test(v?.device_id)&&/^[a-f0-9]{64}$/.test(v?.document_id)}
 function imageQuery(v){return '?device_id='+encodeURIComponent(v.device_id)+'&document_id='+encodeURIComponent(v.document_id)}
 function imageStatusLabel(v){
- return ({waiting_upload:'等待图片上传',queued:'等待识别',retry:'等待重试',blocked:'处理受阻',not_configured:'尚未配置图片识别模型',done:'已完成'})[v?.processing]||'等待处理';
+ return ({deleting:'云端删除未完成',waiting_upload:'等待图片上传',queued:'等待识别',retry:'等待重试',blocked:'处理受阻',not_configured:'尚未配置图片识别模型',done:'已完成'})[v?.processing]||'等待处理';
 }
 function imageLibraryPage(preview=false){
  const m=imageLibrary,d=preview?null:m.detail;
@@ -194,7 +194,7 @@ function imageLibraryPage(preview=false){
     ?'<figure class="image-original"><img src="/v1/admin/images/original'+esc(imageQuery(e))+'&amp;ordinal='+m.preview+'" alt="文档第 '+(m.preview+1)+' 页" decoding="async"><figcaption>'+esc(selectedPage.relative_path.split('/').pop())+'</figcaption></figure>':'<p class="muted">选择页码查看原始图片。</p>';
   const text=m.tab==='summary'?(s.summary?safeMarkdown(s.summary):'<p class="muted">'+esc(imageStatusLabel(s))+'</p>'):
    Array.isArray(s.raw_pages)?s.raw_pages.map((v,i)=>'<section class="image-raw-page"><h3>第 '+(i+1)+' 页</h3><pre>'+esc(v)+'</pre></section>').join(''):'<p class="muted">尚未完成全部页面的文字提取。</p>';
-  content='<section class="panel section-card image-detail"><div class="image-detail-head"><button class="secondary" data-image-act="back">'+icon('back')+'返回列表</button><button class="secondary" data-image-act="reload-detail" '+(m.busy?'disabled':'')+'>'+icon('refresh')+'刷新</button></div><h2>'+title+'</h2><p class="muted">'+esc(e.date)+' · '+p.length+' 页 · '+esc(imageStatusLabel(s))+'</p><div class="image-page-picker">'+pictures+'</div>'+original+'<div class="image-content-tabs" role="group" aria-label="文档内容"><button data-image-act="summary" aria-pressed="'+(m.tab==='summary')+'">智能总结</button><button data-image-act="raw" aria-pressed="'+(m.tab==='raw')+'">原文本</button></div><div class="image-content">'+text+'</div></section>';
+  content='<section class="panel section-card image-detail"><div class="image-detail-head"><button class="secondary" data-image-act="back">'+icon('back')+'返回列表</button><button class="secondary" data-image-act="reload-detail" '+(m.busy?'disabled':'')+'>'+icon('refresh')+'刷新</button><button class="secondary" data-image-act="delete-cloud" '+(m.busy?'disabled':'')+'>'+ (s.state==='deleting'?'重试云端删除':'删除云端')+'</button>'+(s.processing==='blocked'?'<button class="secondary" data-image-act="retry-ocr" '+(m.busy?'disabled':'')+'>重试提取</button>':'')+'</div><h2>'+title+'</h2><p class="muted">'+esc(e.date)+' · '+p.length+' 页 · '+esc(imageStatusLabel(s))+'</p><div class="image-page-picker">'+pictures+'</div>'+original+'<div class="image-content-tabs" role="group" aria-label="文档内容"><button data-image-act="summary" aria-pressed="'+(m.tab==='summary')+'">智能总结</button><button data-image-act="raw" aria-pressed="'+(m.tab==='raw')+'">原文本</button></div><div class="image-content">'+text+'</div></section>';
  }else{
   const rows=m.items.map((v,i)=>'<button class="panel image-card" data-image-act="open" data-index="'+i+'"><span class="image-card-icon">'+icon('file')+'</span><span class="image-card-info"><strong>'+esc(v.title)+'</strong><small>'+esc(v.date)+' · '+v.page_count+' 页</small><small>'+esc(imageStatusLabel(v))+'</small></span>'+icon('chevron')+'</button>').join('');
   content='<div class="image-toolbar"><button class="secondary" data-image-act="reload" '+(m.busy?'disabled':'')+'>'+icon('refresh')+'刷新</button><span class="muted">共 '+m.total+' 份文档</span></div><div class="image-grid">'+(rows||'<p class="muted">'+(m.busy?'正在读取图片文档…':!m.loaded?'点击刷新读取文档。':'暂无云端图片文档。请在 E2 上点击提取文本。')+'</p>')+'</div>'+(m.total>imageLimit?'<div class="image-toolbar"><button class="secondary" data-image-act="previous" '+(m.busy||m.offset===0?'disabled':'')+'>上一页</button><span>第 '+(Math.floor(m.offset/imageLimit)+1)+' 页</span><button class="secondary" data-image-act="next" '+(m.busy||m.offset+imageLimit>=m.total?'disabled':'')+'>下一页</button></div>':'');
@@ -241,6 +241,20 @@ function imageAction(btn){
  case 'next':if(m.offset+imageLimit<m.total)loadImageLibrary(m.offset+imageLimit);break;
  case 'open':{const v=m.items[Number(btn.dataset.index)];if(v)loadImageDetail(v);break}
  case 'reload-detail':if(m.detail)loadImageDetail(m.detail.entry,true);break;
+ case 'delete-cloud':if(m.detail){
+  const e=m.detail.entry;
+  openDialog('删除云端图片文档？','将删除云端原图、原文本及智能总结，保留录音笔上的本地图片。此操作不可撤销。','','删除云端',async()=>{
+   await apiCall('/v1/admin/images/delete'+imageQuery(e)+'&confirm=cloud',{});
+   await loadImageLibrary(m.offset);toast('云端图片文档已删除');return true;
+  });
+ }break;
+ case 'retry-ocr':if(m.detail){
+  const e=m.detail.entry;
+  openDialog('重新处理图片文档？','将从未完成的识别步骤继续，已成功提取的页面不会重复识别。可能产生 AI 服务费用。','','继续处理',async()=>{
+   await apiCall('/v1/admin/images/retry'+imageQuery(e),{});
+   await loadImageDetail(e,true);toast('已提交图片处理任务');return true;
+  });
+ }break;
  case 'preview':{const i=Number(btn.dataset.ordinal);if(m.detail?.pages.some(v=>v.ordinal===i)&&m.detail.status.state==='stored'&&m.detail.status.stored_pages.includes(i)){m.preview=i;imageRender()}break}
  case 'summary':case 'raw':if(m.detail){m.tab=a;imageRender()}break;
  }

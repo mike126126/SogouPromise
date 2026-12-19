@@ -77,7 +77,9 @@ func TestE2DocumentOriginalFilesAndDeletion(t *testing.T){
  if e=os.WriteFile(neighbor,[]byte("keep"),0600);e!=nil{t.Fatal(e)}
  p.request("GET",api+"status"+q,nil,other,false,nil,401)
  p.request("POST",api+"delete"+q,nil,tok,false,nil,400)
- p.request("POST",api+"delete"+q+"&confirm=cloud",nil,tok,false,nil,200)
+ p.request("POST",adminAPI+"delete"+q+"&confirm=cloud",nil,tok,false,nil,403)
+ p.request("POST",adminAPI+"delete"+q,nil,"",true,nil,400)
+ p.request("POST",adminAPI+"delete"+q+"&confirm=cloud",nil,"",true,nil,200)
  for _,page:=range m.Pages{if _,e=os.Stat(filepath.Join(d.path(),imageOriginalPath(dev,page)));!os.IsNotExist(e){t.Fatal("image not deleted",e)}}
  if _,e=os.Stat(neighbor);e!=nil{t.Fatal("neighbor deleted",e)}
  var count int;if e=s.db.QueryRow("SELECT (SELECT count(*) FROM image_ai_jobs)+(SELECT count(*) FROM image_ocr_pages)").Scan(&count);e!=nil||count!=0{t.Fatal("OCR results retained",count,e)}

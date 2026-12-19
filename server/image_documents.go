@@ -211,6 +211,8 @@ func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
  q:=r.URL.Query();dev,id:=q.Get("device_id"),q.Get("document_id")
  var input imageDocumentManifest
  var action=path.Base(r.URL.Path)
+ admin:=strings.HasPrefix(r.URL.Path,"/v1/admin/")
+ if admin&&action!="delete"&&action!="retry"{libraryFail(w,liberr(405,"method_not_allowed","Method not allowed."));return}
  switch action{
  case "register":
   if r.Method!="POST"||readBoundedJSON(w,r,&input,128<<10)!=nil||!input.valid(){libraryFail(w,liberr(400,"invalid_manifest","Invalid document manifest."));return}
@@ -226,7 +228,10 @@ func(a *api) imageDocuments(w http.ResponseWriter,r *http.Request){
  default:http.NotFound(w,r);return
  }
  s.mu.Lock()
- if !validHex(dev,16)||!s.deviceOK(r,dev){s.mu.Unlock();libraryFail(w,liberr(401,"device_required","Device token invalid or revoked."));return}
+ if admin{
+  if !a.adminOK(r,true){s.mu.Unlock();libraryFail(w,liberr(403,"admin_required","Login and CSRF token required."));return}
+ }else if !validHex(dev,16)||!s.deviceOK(r,dev){s.mu.Unlock();libraryFail(w,liberr(401,"device_required","Device token invalid or revoked."));return}
+ if !validHex(dev,16){s.mu.Unlock();libraryFail(w,liberr(400,"invalid_identity","Invalid device."));return}
  if !validHex(id,32){s.mu.Unlock();libraryFail(w,liberr(400,"invalid_document","Invalid document ID."));return}
  if action=="status"||action=="detail"{
   out,e:=s.imageStatus(dev,id,action=="detail");s.mu.Unlock()

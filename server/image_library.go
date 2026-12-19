@@ -26,8 +26,8 @@ func imageLibraryEntry(m imageDocumentManifest,state,processing,smart string)ima
 }
 func(s *store) imageLibraryList(limit,offset int)([]imageLibraryRow,int,error){
  var total int
- if e:=s.db.QueryRow("SELECT count(*) FROM image_documents WHERE state NOT IN ('deleted','deleting')").Scan(&total);e!=nil{return nil,0,e}
- rows,e:=s.db.Query(`SELECT d.manifest,d.state,COALESCE(j.state,'waiting_upload'),COALESCE(j.title,'') FROM image_documents d LEFT JOIN image_ai_jobs j USING(device_id,document_id) WHERE d.state NOT IN ('deleted','deleting') ORDER BY d.rowid DESC LIMIT ? OFFSET ?`,limit,offset)
+ if e:=s.db.QueryRow("SELECT count(*) FROM image_documents WHERE state<>'deleted'").Scan(&total);e!=nil{return nil,0,e}
+ rows,e:=s.db.Query(`SELECT d.manifest,d.state,COALESCE(j.state,'waiting_upload'),COALESCE(j.title,'') FROM image_documents d LEFT JOIN image_ai_jobs j USING(device_id,document_id) WHERE d.state<>'deleted' ORDER BY d.rowid DESC LIMIT ? OFFSET ?`,limit,offset)
  if e!=nil{return nil,0,e};defer rows.Close()
  items:=[]imageLibraryRow{}
  for rows.Next(){
@@ -35,6 +35,7 @@ func(s *store) imageLibraryList(limit,offset int)([]imageLibraryRow,int,error){
   if e=rows.Scan(&raw,&state,&processing,&title);e!=nil{return nil,0,e}
   var m imageDocumentManifest
   if json.Unmarshal([]byte(raw),&m)!=nil||!m.valid(){return nil,0,errors.New("invalid document manifest")}
+  if state=="deleting"{processing="deleting";title=""}
   if state=="stored"&&processing!="done"&&processing!="blocked"&&(s.phaseB==nil||s.phaseB.documentAI()==nil){processing="not_configured"}
   items=append(items,imageLibraryEntry(m,state,processing,title))
  }
@@ -65,7 +66,7 @@ func(a *api) imageLibrary(w http.ResponseWriter,r *http.Request){
  if !validHex(dev,16)||!validHex(id,32){s.mu.Unlock();libraryFail(w,liberr(400,"invalid_identity","Invalid document identity."));return}
  m,key,state,e:=s.imageLoad(dev,id)
  if e!=nil{s.mu.Unlock();libraryFail(w,e);return}
- if state=="deleted"||state=="deleting"{s.mu.Unlock();libraryFail(w,liberr(410,"document_deleted","Document deleted."));return}
+ if state=="deleted"||(state=="deleting"&&action!="detail"){s.mu.Unlock();libraryFail(w,liberr(410,"document_deleted","Document deleted."));return}
  switch action{
  case "detail":
   status,e:=s.imageStatus(dev,id,true);s.mu.Unlock()
