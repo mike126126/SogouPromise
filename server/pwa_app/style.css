@@ -597,3 +597,5 @@ dialog .summary-template-grid label.template-option:has(input:checked){border-co
 .recording-image figcaption{color:var(--secondary);font-size:12px;margin-top:5px}
 .recording-image pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin-top:8px}
 .recording-image-summary{overflow-wrap:anywhere}
+
+.recording-image-inline{margin:12px 0 18px;padding-left:12px;border-left:2px solid var(--line)}.recording-fusion{margin-top:0;margin-bottom:16px}.recording-image figcaption button{margin-left:4px}

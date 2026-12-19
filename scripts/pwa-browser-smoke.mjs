@@ -136,6 +136,9 @@ try{
  assert(!(await contains('本机资料'))&&!(await exists('#settings-local'))&&!(await exists('[data-act=import-backup]')),'settings no longer exposes browser-local recording storage');
  assert(await exists('[data-act=check-update]'),'PWA update entry retained');
  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:2,mobile:true});
+ assert(await evaluate(`(()=>{const id='1'.repeat(32),doc='2'.repeat(64),r={remote:{device_id:id,record_id:'3'.repeat(64)},duration:24,recordImages:[{document_id:doc,state:'stored',timing_source:'native_mark_filename_crosscheck',offset_ms:[8593,17474],pages:[{ordinal:0},{ordinal:1}],fusion:{summary:'图文共同内容 <script>',transcript_revision:1,source_mode:'transcript'}}]};
+ const placed=recordingImagePlacements(r,[0,10,20]);
+ return placed.get(0)?.[0]===0&&placed.get(1)?.[0]===1&&recordingImagePlacements(r,[0,null,20]).size===0&&recordingFusionPanel(r).includes('&lt;script&gt;')&&recordingImageSeconds(r,r.recordImages[0],1)===17.474})()`),'recording photo placement and fused text rendering');
  await click('.mobile-nav [data-nav=library]');
  assert(await evaluate("(()=>{const e=document.querySelector('.search'),p=document.querySelector('.list-panel'),r=e.getBoundingClientRect(),b=p.getBoundingClientRect(),s=getComputedStyle(e);return s.outlineStyle==='none'&&s.borderTopWidth==='0px'&&s.boxShadow==='none'&&parseFloat(s.borderRadius)>=45&&r.top>=b.top-.5&&r.left>=b.left-.5&&r.right<=b.right+.5})()"),'mobile borderless search fully contained in the list panel');
  assert(await evaluate("document.querySelectorAll('.mobile-nav [data-nav]').length===4&&document.querySelectorAll('.bound-mini button').length===1"));

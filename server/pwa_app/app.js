@@ -128,32 +128,98 @@ function validateRecordingImages(value,r){
    !['stored','pending'].includes(group.state))return null;
  return value.items;
 }
-function recordingImagesPanel(r,summary=false,preview=false){
+function recordingImageGroup(r){
  const groups=r?.recordImages;
- if(!Array.isArray(groups)||!groups.length||!r.remote)return '';
+ if(!Array.isArray(groups)||groups.length!==1||!r.remote)return null;
  const group=groups[0],dev=identity(r).device_id;
- if(!/^[a-f0-9]{32}$/.test(dev)||!/^[a-f0-9]{64}$/.test(group.document_id))return '';
- const raw=Array.isArray(group.raw_pages)?group.raw_pages:[];
- const cards=group.pages.map((p,i)=>{
-  const url='/v1/admin/images/original?device_id='+encodeURIComponent(dev)+'&amp;document_id='+encodeURIComponent(group.document_id)+'&amp;ordinal='+i;
-  const picture=group.state==='stored'&&!preview?'<a href="'+url+'" target="_blank" rel="noopener noreferrer"><img src="'+url+'" alt="录音插图 '+(i+1)+'" loading="lazy" decoding="async"></a>':'<span class="muted">原图'+(preview?'':'待同步')+'</span>';
-  return '<figure class="recording-image">'+picture+'<figcaption>插图 '+(i+1)+' · 时间待核实</figcaption>'+(!summary&&typeof raw[i]==='string'?'<pre>'+esc(raw[i])+'</pre>':'')+'</figure>';
- }).join('');
- const supplemental=summary&&group.image_summary?'<div class="recording-image-summary">'+safeMarkdown(group.image_summary)+'</div>':'';
- return '<section class="recording-images"><h3>录音插图'+(summary?' · 图片内容补充':'')+'</h3><p class="muted">原厂时间标记已保留，时间单位尚待真机校验，暂按原始页序展示。</p>'+supplemental+'<div class="recording-image-grid">'+cards+'</div></section>';
+ return /^[a-f0-9]{32}$/.test(dev)&&/^[a-f0-9]{64}$/.test(group.document_id)?group:null;
 }
+function recordingImageSeconds(r,g,i){
+ if(!g||g.timing_source!=='native_mark_filename_crosscheck'||!Array.isArray(g.offset_ms)||g.offset_ms.length!==g.pages.length)return null;
+ const ms=g.offset_ms[i];
+ return Number.isSafeInteger(ms)&&ms>=0&&Number.isFinite(r.duration)&&r.duration>0&&ms<=r.duration*1000?ms/1000:null;
+}
+function recordingImageCard(r,g,i,preview=false,showRaw=true){
+ const dev=identity(r).device_id,p=g.pages[i],sec=recordingImageSeconds(r,g,i);
+ const url='/v1/admin/images/original?device_id='+encodeURIComponent(dev)+'&amp;document_id='+encodeURIComponent(g.document_id)+'&amp;ordinal='+i;
+ const picture=g.state==='stored'&&!preview?'<a href="'+url+'" target="_blank" rel="noopener noreferrer"><img src="'+url+'" alt="录音插图 '+(i+1)+'" loading="lazy" decoding="async"></a>':'<span class="muted">原图'+(preview?'':'待同步')+'</span>';
+ const time=sec===null?'时间待核实':'<button class="summary-time" data-act="seek-summary" data-seconds="'+sec+'" title="播放此处音频">约 '+timecode(sec)+'</button>';
+ const raw=Array.isArray(g.raw_pages)?g.raw_pages:[];
+ return '<figure class="recording-image">'+picture+'<figcaption>插图 '+(i+1)+' · '+time+'</figcaption>'+(showRaw&&typeof raw[i]==='string'?'<pre>'+esc(raw[i])+'</pre>':'')+'</figure>';
+}
+// Only fully ordered, timed transcript blocks may accept an inline photo.
+// Keep unknown, filtered, edited or unplaced photos in the attachment list.
+function recordingImagePlacements(r,starts){
+ const g=recordingImageGroup(r),out=new Map();
+ if(!g||!Array.isArray(starts)||!starts.length||starts.some((x,i)=>!Number.isFinite(x)||x<0||x>r.duration||(i>0&&x<starts[i-1])))return out;
+ for(let i=0;i<g.pages.length;i++){
+  const sec=recordingImageSeconds(r,g,i);
+  if(sec===null||sec<starts[0])continue;
+  let k=0;
+  for(let j=1;j<starts.length&&starts[j]<=sec;j++)k=j;
+  const arr=out.get(k)||[];arr.push(i);out.set(k,arr);
+ }
+ return out;
+}
+function recordingTranscriptPlacements(r,preview=false){
+ const t=r.transcript;
+ if(preview||!t?.segments?.length||Array.isArray(t.draft)||state.speakerFilter)return new Map();
+ return recordingImagePlacements(r,t.segments.map(x=>x.start));
+}
+function recordingChapterParts(raw){
+ const blocks=String(raw||'').split(/(?=^##\s)/m).filter(x=>x.trim());
+ const times=blocks.map(x=>{
+  const m=x.match(/^##\s+\[音频 (\d{2,3}):(\d{2}):(\d{2})\]/);
+  return m&&Number(m[2])<60&&Number(m[3])<60?Number(m[1])*3600+Number(m[2])*60+Number(m[3]):null;
+ });
+ return {blocks,times};
+}
+function recordingSummaryPlacements(r,preview=false){
+ const j=cloudJob(r,'summary',cloudTemplateFor(r).serverID);
+ if(preview||r.summaryMarkdown||j?.state!=='done'||![2,3,4,5].includes(j.summary_engine))return new Map();
+ const parts=recordingChapterParts(splitSummary(j.result,j.summary_engine).chapters);
+ return recordingImagePlacements(r,parts.times);
+}
+function recordingInlinePictures(r,indices,preview=false,showRaw=true){
+ const g=recordingImageGroup(r);
+ if(!g||!indices?.length)return '';
+ return '<div class="recording-image-grid recording-image-inline">'+indices.map(i=>recordingImageCard(r,g,i,preview,showRaw)).join('')+'</div>';
+}
+function recordingChapterMarkup(r,raw){
+ const j=cloudJob(r,'summary',cloudTemplateFor(r).serverID);
+ const duration=[2,3,4,5].includes(j?.summary_engine)?r.duration:null;
+ const parts=recordingChapterParts(raw),places=recordingSummaryPlacements(r);
+ if(!places.size)return safeMarkdown(raw,duration);
+ return parts.blocks.map((block,i)=>safeMarkdown(block,duration)+recordingInlinePictures(r,places.get(i),false,false)).join('');
+}
+function recordingFusionPanel(r){
+ const g=recordingImageGroup(r),f=g?.fusion;
+ if(!g)return '';
+ if(!f||typeof f.summary!=='string'||!f.summary)return '<section class="recording-images"><h3>图文融合总结</h3><p class="muted">'+esc(g.processing==='blocked'?'图文融合暂未完成，请检查图片识别模型。':'等待录音文字与图片识别完成。')+'</p></section>';
+ const source=f.source_mode==='recording_summary'?'录音概要、图片 OCR 与视觉描述':f.source_mode==='no_speech'?'无语音内容、图片 OCR 与视觉描述':'逐字稿、图片 OCR 与视觉描述';
+ return '<section class="recording-images recording-fusion"><h3>图文融合总结</h3><p class="muted">来源：'+esc(source)+' · 逐字稿版本 '+esc(f.transcript_revision)+(f.stale?' · 逐字稿已有更新，当前为历史融合结果':'')+'。原模板总结仍保留。</p><div class="recording-image-summary">'+safeMarkdown(f.summary)+'</div></section>';
+}
+function recordingImagesPanel(r,summary=false,preview=false){
+ const g=recordingImageGroup(r);if(!g)return '';
+ const placed=new Set([...(summary?recordingSummaryPlacements(r,preview):recordingTranscriptPlacements(r,preview)).values()].flat());
+ const cards=g.pages.map((p,i)=>placed.has(i)?'':recordingImageCard(r,g,i,preview,!summary)).join('');
+ if(!cards)return '';
+ const calibrated=g.timing_source==='native_mark_filename_crosscheck';
+ return '<section class="recording-images"><h3>录音插图'+(placed.size?' · 其余图片':'')+'</h3><p class="muted">'+(calibrated?'已交叉核验的原厂时间标记可用于定位；未定位的图片保持原始页序。':'原厂时间标记已保留，暂无法确认位置，按原始页序展示。')+'</p><div class="recording-image-grid">'+cards+'</div></section>';
+}
+function detailTabPanel(r,tab,preview=false){return tab==='summary'?recordingFusionPanel(r)+summaryPanel(r)+recordingImagesPanel(r,true,preview):tab==='transcript'?transcriptPanel(r,preview)+recordingImagesPanel(r,false,preview):fileInfo(r)}
 
-function detailTabPanel(r,tab,preview=false){return tab==='summary'?summaryPanel(r)+recordingImagesPanel(r,true,preview):tab==='transcript'?transcriptPanel(r,preview)+recordingImagesPanel(r,false,preview):fileInfo(r)}
 function fileInfo(r){return cloudFileInfo(r)}
 function detailTabs(r){return '<div class="detail-tabs" role="tablist" aria-label="录音详情">'+recordingDetailTabs.map(([id,label])=>{const active=state.detailTab===id;const button='<button class="detail-tab '+(active?'active':'')+'" role="tab" aria-selected="'+active+'" aria-controls="'+id+'-panel" data-detail-tab="'+id+'">'+label+'</button>';return id==='summary'?'<div class="summary-tab-group '+(active?'active':'')+'" role="presentation">'+button+'<button class="summary-dropdown" data-act="choose-template" aria-label="选择总结模板" title="选择总结模板" aria-haspopup="dialog">'+icon('down','tiny')+'</button></div>':button}).join('')+'</div>'}
 function transcriptPanel(r,preview=false){
  const t=r.transcript;
  if(!t||(!t.segments?.length&&!t.draft?.length))return cloudTranscriptEmpty(r);
  const editing=Array.isArray(t.draft),items=editing?t.draft:t.segments;
+ const photoPlaces=recordingTranscriptPlacements(r,preview);
  const speakers=[...new Set(items.map(speakerName))];const filter=editing?'':state.speakerFilter;if(!preview&&filter&&!speakers.includes(filter))state.speakerFilter='';
  const status=editing?'校对中':t.status==='reviewed'||cloudJob(r,'proofread')?.state==='done'?'校对已完成':'已转写 · '+proofreadStatus(cloudJob(r,'proofread'));
  const source={asr:'原始语音转写',proofread:'AI 校对稿',manual:'人工修订'}[t.source]||'服务器逐字稿';
- return '<section class="transcript" id="transcript-panel" role="tabpanel" aria-label="逐字稿校对"><div class="transcript-toolbar"><div class="transcript-status"><strong>'+status+'</strong><span>'+source+' · '+items.length+' 段</span></div><div class="transcript-actions">'+(!editing?'<label class="speaker-select"><span class="sr-only">筛选说话人</span><select id="speakerFilter"><option value="">全部说话人</option>'+speakers.map(n=>'<option value="'+esc(n)+'" '+(state.speakerFilter===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label>':'')+(editing?'<button class="secondary" data-act="copy-transcript">复制草稿</button><button class="secondary" data-act="discard-review">取消</button><button class="primary" data-act="save-review">'+icon('check')+'保存校对</button>':'<button class="secondary" data-act="copy-transcript">'+icon('copy')+'复制全文</button><button class="primary" data-act="review">'+icon('edit')+'开始校对</button>')+'</div></div>'+(editing?'<div class="draft-note">编辑内容先保存在当前草稿，保存校对后成为正式文字。</div>':'')+cloudTranscriptExtras(r)+'<div class="segments">'+(preview?items.slice(0,40):items).map((seg,i)=>!editing&&state.speakerFilter&&speakerName(seg)!==state.speakerFilter?'':segmentMarkup(seg,i,editing,items,r)).join('')+'</div>'+(editing?'<button class="text-button" data-act="add-segment">'+icon('plus','tiny')+'新增段落</button>':'')+'<div class="transcript-footer">服务器逐字稿不在本机缓存；时间和说话人仅由人工标注。</div></section>'
+ return '<section class="transcript" id="transcript-panel" role="tabpanel" aria-label="逐字稿校对"><div class="transcript-toolbar"><div class="transcript-status"><strong>'+status+'</strong><span>'+source+' · '+items.length+' 段</span></div><div class="transcript-actions">'+(!editing?'<label class="speaker-select"><span class="sr-only">筛选说话人</span><select id="speakerFilter"><option value="">全部说话人</option>'+speakers.map(n=>'<option value="'+esc(n)+'" '+(state.speakerFilter===n?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select></label>':'')+(editing?'<button class="secondary" data-act="copy-transcript">复制草稿</button><button class="secondary" data-act="discard-review">取消</button><button class="primary" data-act="save-review">'+icon('check')+'保存校对</button>':'<button class="secondary" data-act="copy-transcript">'+icon('copy')+'复制全文</button><button class="primary" data-act="review">'+icon('edit')+'开始校对</button>')+'</div></div>'+(editing?'<div class="draft-note">编辑内容先保存在当前草稿，保存校对后成为正式文字。</div>':'')+cloudTranscriptExtras(r)+'<div class="segments">'+(preview?items.slice(0,40):items).map((seg,i)=>!editing&&state.speakerFilter&&speakerName(seg)!==state.speakerFilter?'':segmentMarkup(seg,i,editing,items,r)+recordingInlinePictures(r,photoPlaces.get(i),preview,true)).join('')+'</div>'+(editing?'<button class="text-button" data-act="add-segment">'+icon('plus','tiny')+'新增段落</button>':'')+'<div class="transcript-footer">服务器逐字稿不在本机缓存；时间来自可用的转写时间标记或人工标注。</div></section>'
 }
 function speakerName(seg){return seg.speaker?.trim()||'未指定说话人'}
 function timecode(n){return String(Math.floor(n/3600)).padStart(2,'0')+':'+String(Math.floor(n/60)%60).padStart(2,'0')+':'+String(Math.floor(n)%60).padStart(2,'0')}
