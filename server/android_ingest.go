@@ -131,6 +131,9 @@ func(a *api) admitAndroidAsset(w http.ResponseWriter,id uploadIdentity)bool{
   if android{http.Error(w,"Android recording admission required",409);return false};return true
  }
  if e!=nil{http.Error(w,"storage unavailable",503);return false}
- if format!=id.Format||size!=id.Bytes||sha!=id.SHA{http.Error(w,"Android asset identity conflict",409);return false}
+ if format!=id.Format{
+  if e=a.s.db.QueryRow("SELECT size,sha256 FROM android_companions WHERE device_id=? AND record_id=? AND format=?",id.Device,id.Record,id.Format).Scan(&size,&sha);e!=nil{http.Error(w,"Android companion admission required",409);return false}
+ }
+ if size!=id.Bytes||sha!=id.SHA{http.Error(w,"Android asset identity conflict",409);return false}
  return true
 }

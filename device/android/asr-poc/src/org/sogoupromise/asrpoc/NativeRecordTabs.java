@@ -28,6 +28,8 @@ final class NativeRecordTabs {
     private String identity;
     private HistoryImport.Entry entry;
     private JSONObject result;
+    private Map<Integer,NativeSummaryImages.Thumb> thumbnails=Collections.emptyMap();
+    private String lastRender;
     private boolean reading,closed,raw;
     private long refreshAt;
     private int barVisibility,listVisibility;
@@ -115,22 +117,27 @@ final class NativeRecordTabs {
             else if("blocked".equals(status))value="智能总结暂不可用，请检查云端服务";
         }else if(reading)value="正在读取智能总结…";
         else value="尚未取得云端智能总结";
-        if(!value.contentEquals(summaryText.getText()))summaryText.setText(value);
+        String renderKey=value+"\n"+(result==null?"":String.valueOf(result.optJSONObject("recording_fusion"))+String.valueOf(result.optJSONArray("recording_image_pages"))+String.valueOf(result.optJSONArray("recording_image_offsets_ms")))+thumbnails.entrySet().stream().map(x->x.getKey()+":"+x.getValue().key).sorted().reduce("",(a,b)->a+"\n"+b);
+        if(!renderKey.equals(lastRender)){
+            summaryText.setText(NativeSummaryImages.render(activity,value,result,entry==null?0:entry.duration,thumbnails));
+            lastRender=renderKey;
+        }
     }
     private void refresh(){
         if(reading||entry==null||identity==null)return;
         final HistoryImport.Entry e=entry;final String key=identity;
+        final Map<Integer,NativeSummaryImages.Thumb> cache=new HashMap<>(thumbnails);
         reading=true;refreshAt=SystemClock.elapsedRealtime()+10000;
         Thread t=new Thread(()->{
-            JSONObject v=null;
-            try{if(PowerPolicy.allowed())v=NativeCloudContent.request("detail",e,null,0);}
+            JSONObject v=null;Map<Integer,NativeSummaryImages.Thumb> photos=Collections.emptyMap();
+            try{if(PowerPolicy.allowed()){v=NativeCloudContent.request("detail",e,null,0);photos=NativeSummaryImages.load(v,e,cache);}}
             catch(Exception ignored){}
-            final JSONObject answer=v;
+            final JSONObject answer=v;final Map<Integer,NativeSummaryImages.Thumb> loaded=photos;
             handler.post(()->{
                 reading=false;
                 if(closed||!key.equals(identity)||!root.isAttachedToWindow())return;
                 // No stale cloud result after server binding becomes invalid.
-                result=answer;
+                result=answer;thumbnails=loaded;
                 apply();
             });
         },"SogouRecordSummaryTab");
@@ -142,7 +149,7 @@ final class NativeRecordTabs {
         if(header!=null){if(appliedHeader!=null&&appliedHeader.contentEquals(header.getText()))header.setText(originalHeader);if(headerLines>=0)header.setMaxLines(headerLines);header.setEllipsize(headerEllipsize);}
         header=null;appliedHeader=null;
         tabs=null;summary=null;summaryText=null;summaryTab=null;rawTab=null;
-        identity=null;entry=null;result=null;refreshAt=0;raw=false;
+        identity=null;entry=null;result=null;thumbnails=Collections.emptyMap();lastRender=null;refreshAt=0;raw=false;
     }
     void close(){closed=true;handler.removeCallbacksAndMessages(null);reset();}
 }

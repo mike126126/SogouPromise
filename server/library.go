@@ -196,7 +196,14 @@ func (a *api) admitProductionUpload(w http.ResponseWriter, id uploadIdentity) bo
 		http.Error(w, "storage unavailable", 503)
 		return false
 	}
-	if primary == "wav" && id.Format != "wav" || typ == 7 && id.Format == "wav" && primary == "" {
+	var companion int
+	if primary == "wav" && id.Format == "mp3" {
+		if e = a.s.db.QueryRow("SELECT count(*) FROM android_companions WHERE device_id=? AND record_id=? AND format='mp3' AND size=? AND sha256=?", id.Device, id.Record, id.Bytes, id.SHA).Scan(&companion); e != nil {
+			http.Error(w, "storage unavailable", 503)
+			return false
+		}
+	}
+	if (primary == "wav" && id.Format != "wav" && companion == 0) || typ == 7 && id.Format == "wav" && primary == "" {
 		http.Error(w, "record not admitted or invalid format", 403)
 		return false
 	}

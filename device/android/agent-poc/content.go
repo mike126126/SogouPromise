@@ -93,10 +93,19 @@ func(t *syncTransport)content(ctx context.Context,in contentRequest)(json.RawMes
   Overview string `json:"overview"`
   Raw *struct{Revision int64 `json:"revision"`;Source string `json:"source"`;Text string `json:"text"`;Updated int64 `json:"updated_at"`} `json:"raw,omitempty"`
   Segments []syncSegment `json:"segments,omitempty"`
+  Fusion *struct{Summary string `json:"summary"`;Revision int64 `json:"transcript_revision"`;Mode string `json:"source_mode"`;Stale bool `json:"stale"`} `json:"recording_fusion,omitempty"`
+  Pages []documentPage `json:"recording_image_pages,omitempty"`
+  Offsets []*int64 `json:"recording_image_offsets_ms,omitempty"`
+  Timing string `json:"recording_image_timing,omitempty"`
  }
  if json.Unmarshal(raw,&v)!=nil||v.Record!=in.Record||!contentTemplateValid(v.Template)||
   (in.Template!=""&&v.Template!=in.Template)||v.Generation<0{return nil,errors.New("content identity mismatch")}
- if in.Op=="list"{v.Raw=nil;v.Segments=nil;v.Summary=""}
+ if v.Fusion!=nil&&(len(v.Fusion.Summary)>64<<10||v.Fusion.Revision<1||(v.Fusion.Mode!="transcript"&&v.Fusion.Mode!="recording_summary"&&v.Fusion.Mode!="no_speech")){v.Fusion=nil}
+ if len(v.Pages)>100{v.Pages=nil}
+ for i,p:=range v.Pages{if !p.validFor(true)||p.Ordinal!=i{v.Pages=nil;break}}
+ if v.Timing!="native_mark_filename_crosscheck"||len(v.Offsets)!=len(v.Pages){v.Offsets=nil;v.Timing=""}
+ for _,n:=range v.Offsets{if n==nil||*n<0||*n>31_536_000_000{v.Offsets=nil;v.Timing="";break}}
+ if in.Op=="list"{v.Raw=nil;v.Segments=nil;v.Summary="";v.Fusion=nil;v.Pages=nil;v.Offsets=nil;v.Timing=""}
  return json.Marshal(v)
 }
 func(m *cloudManager) contentRequest(in contentRequest)(json.RawMessage,error){
