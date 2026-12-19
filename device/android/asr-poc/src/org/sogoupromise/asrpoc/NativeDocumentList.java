@@ -17,8 +17,8 @@ final class NativeDocumentList {
     private static final String GROUP="com.sogou.iot.busi.scanner.db.PicGroup";
     private static final Handler MAIN=new Handler(Looper.getMainLooper());
     private static final Map<TextView,Row> rows=new WeakHashMap<>();
-    private static final Runnable REFRESH=()->{scheduled=false;refresh();};
     private static boolean working,scheduled;
+    private static final Runnable REFRESH=()->{scheduled=false;refresh();};
     private static int cursor;
     private static final class Row {
         final WeakReference<TextView> label;
