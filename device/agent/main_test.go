@@ -95,3 +95,33 @@ func TestFDUnknownAndIdentity(t *testing.T){
  if len(plan(s))!=0{t.Fatal("unavailable FD check incorrectly stable")}
  k:=identity(s.DeviceID,r);r.Key="assigned later";if identity(s.DeviceID,r)!=k{t.Fatal("identity changed with late filekey")}
 }
+
+func TestInterviewDenoiseSiblingAndDelayedWAVFallback(t *testing.T){
+ root:=temp(t);r:=testRow(root);r.Playback=filepath.Join(root,"20261219120000_interview.wav");r.Wave=r.Playback
+ write(t,r.Playback);s:=fresh();obs:=map[string]observation{};now:=time.Now()
+ three(t,s,[]row{r},root,obs,now)
+ if len(plan(s))!=0{t.Fatal("WAV planned before denoise grace period")}
+ mp:=filepath.Join(root,"20261219120000_interview_denoise.mp3");write(t,mp)
+ three(t,s,[]row{r},root,obs,now.Add(9*time.Second))
+ rec:=s.Records[identity(s.DeviceID,r)]
+ if rec.MP3==nil||rec.MP3.Path!=mp||len(plan(s))!=1||plan(s)[0].Format!="mp3"{t.Fatal("OEM denoise pair not preferred")}
+ d:=&liveDisk{Queue:*s};rec.MP3.SHA256=strings.Repeat("a",64);rec.MP3.ConfirmedOffset=rec.MP3.Size;rec.MP3.Receipt="verified"
+ if len(plan(liveTransferView(d,s)))!=0{t.Fatal("default uploaded optional WAV")}
+ d.BackupOriginal=true
+ if p:=plan(liveTransferView(d,s));len(p)!=1||p[0].Format!="wav"{t.Fatal("explicit original backup not eligible")}
+ // A truly single-format recording remains eligible after bounded observation.
+ if e:=os.Remove(mp);e!=nil{t.Fatal(e)}
+ s=fresh();obs=map[string]observation{}
+ for _,seconds:=range []int{0,30,60}{reconcile(s,[]row{r},root,now.Add(time.Duration(seconds)*time.Second),obs,map[string]bool{},true,6*time.Second)}
+ if p:=plan(s);len(p)!=1||p[0].Format!="wav"{t.Fatal("single WAV fallback lost")}
+}
+func TestInterviewDenoiseSiblingSharedAndSymlinkRejected(t *testing.T){
+ root:=temp(t);r:=testRow(root);r.Playback=filepath.Join(root,"20261219120000_interview.wav");r.Wave=r.Playback;write(t,r.Playback)
+ mp:=interviewDenoisePath(r.Playback);if e:=os.Symlink(fixture(t,"outside.mp3"),mp);e!=nil{t.Fatal(e)}
+ s:=fresh();three(t,s,[]row{r},root,map[string]observation{},time.Now())
+ if s.Records[identity(s.DeviceID,r)].MP3!=nil{t.Fatal("accepted symlink outside volume")}
+ if e:=os.Remove(mp);e!=nil{t.Fatal(e)};write(t,mp)
+ other:=r;other.ID=2;other.Playback=mp;other.Wave=""
+ s=fresh();three(t,s,[]row{r,other},root,map[string]observation{},time.Now())
+ if len(plan(s))!=0||s.Records[identity(s.DeviceID,r)].Note!="shared_path"{t.Fatal("accepted ambiguous MP3 ownership")}
+}

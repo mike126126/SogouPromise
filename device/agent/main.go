@@ -137,6 +137,19 @@ func canonical(root, raw string)(string,error){
  return p,nil
 }
 func format(p string)string{switch strings.ToLower(filepath.Ext(p)){case ".mp3":return "mp3";case ".wav":return "wav"};return ""}
+// The OEM E1 interview recorder uses YYYYMMDDHHMMSS_interview.wav and
+// YYYYMMDDHHMMSS_interview_denoise.mp3 in the same directory. Recover only
+// this observed exact pair, never arbitrary unindexed files or other formats.
+func interviewDenoisePath(wav string) string {
+ name:=filepath.Base(wav)
+ const suffix="_interview.wav"
+ if !strings.HasSuffix(name,suffix){return ""}
+ stamp:=strings.TrimSuffix(name,suffix)
+ if len(stamp)!=14{return ""}
+ for _,c:=range stamp{if c<'0'||c>'9'{return ""}}
+ if _,e:=time.Parse("20060102150405",stamp);e!=nil{return ""}
+ return filepath.Join(filepath.Dir(wav),stamp+"_interview_denoise.mp3")
+}
 func identity(dev string,r row)string{
  // Stable across title and late filekey changes; OEM id and creation time separate reused rows.
  v:=sha256.Sum256([]byte(dev+"\x00"+strconv.FormatInt(r.ID,10)+"\x00"+r.Created));return hex.EncodeToString(v[:])
@@ -216,6 +229,18 @@ func reconcile(s *state,rows []row,root string,now time.Time,obs map[string]obse
    p,e:=canonical(root,raw);if e!=nil||format(p)==""||seen[p]{continue};seen[p]=true
    f:=format(p);paths[i][f]=append(paths[i][f],p);refs[p]++
   }
+  if len(paths[i]["mp3"])==0&&len(paths[i]["wav"])==1{
+   expected:=interviewDenoisePath(paths[i]["wav"][0])
+   if expected!=""{
+    // A declared but different MP3 path is not evidence for this pairing.
+    conflict:=false
+    for _,raw:=range []string{r.Playback,r.Wave}{
+     if format(raw)=="mp3"&&filepath.Base(raw)!=filepath.Base(expected){conflict=true}
+    }
+    // No symlink aliases or cross-directory matching.
+    if !conflict{if p,e:=canonical(root,expected);e==nil&&p==expected{paths[i]["mp3"]=append(paths[i]["mp3"],p);refs[p]++}}
+   }
+  }
  }
  live:=map[string]bool{}
  for _,r:=range s.Records{r.Indexed=false;markAbsent(r.MP3);markAbsent(r.WAV)}
@@ -227,7 +252,11 @@ func reconcile(s *state,rows []row,root string,now time.Time,obs map[string]obse
    if refs[p[0]]!=1{rec.Note="shared_path";continue}
    live[p[0]]=true
    old:=rec.MP3;if f=="wav"{old=rec.WAV}
-   a,e:=assess(old,p[0],now,obs,writers,fdOK,settle);if e!=nil{continue}
+   delay:=settle
+   // Give known interview pairs time to finish OEM post-processing before
+   // taking the genuine single-format WAV fallback. Never delay mapped MP3s.
+   if f=="wav"&&len(paths[i]["mp3"])==0&&interviewDenoisePath(p[0])!=""&&delay<60*time.Second{delay=60*time.Second}
+   a,e:=assess(old,p[0],now,obs,writers,fdOK,delay);if e!=nil{continue}
    if f=="mp3"{rec.MP3=a}else{rec.WAV=a}
   }
   if rec.Note=="" && (rec.MP3==nil||!rec.MP3.Present)&&(rec.WAV==nil||!rec.WAV.Present){rec.Note="no_mapped_audio"}
