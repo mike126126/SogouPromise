@@ -105,7 +105,8 @@ func(q *autoQueue) saveProgress(p syncProgress)error{
 func(q *autoQueue) reclaim(id string)error{
  if !q.completed(id){return errors.New("verified receipt required")}
  root:=q.recordDir(id)
- for _,name:=range []string{"audio.wav","transcript.txt"}{
+ m,e:=q.manifest(id);if e!=nil{return e}
+ for _,name:=range []string{m.Offer.audioName(),"transcript.txt"}{
   p:=filepath.Join(root,name)
   st,e:=os.Lstat(p);if os.IsNotExist(e){continue};if e!=nil{return e}
   if !st.Mode().IsRegular()||st.Mode().Perm()!=0600{return errors.New("unexpected staging file")}

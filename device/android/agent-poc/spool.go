@@ -27,6 +27,7 @@ type spoolOffer struct{
  SHA string `json:"sha256"`
  TextSize int64 `json:"text_size"`
  TextSHA string `json:"text_sha256"`
+ Format string `json:"format,omitempty"`
 }
 type spoolManifest struct{
  Schema int `json:"schema"`
@@ -41,8 +42,11 @@ type spoolAck struct{
  Record string `json:"record_id,omitempty"`
  Error string `json:"error,omitempty"`
 }
+// Empty format is the on-disk v0.19.3 legacy WAV offer; never rewrite it.
+func(v spoolOffer) audioFormat()string{if v.Format==""{return "wav"};return v.Format}
+func(v spoolOffer) audioName()string{return "audio."+v.audioFormat()}
 func spoolValid(v spoolOffer)bool{
- return validRecordingID(v.ID)&&validFingerprint(v.Fingerprint)&&v.Size>44&&v.Size<=spoolLimit&&validHex(v.SHA,32)&&v.TextSize>=0&&v.TextSize<=spoolTextLimit&&validHex(v.TextSHA,32)&&
+ return (v.audioFormat()=="wav"||v.audioFormat()=="mp3")&&validRecordingID(v.ID)&&validFingerprint(v.Fingerprint)&&v.Size>44&&v.Size<=spoolLimit&&validHex(v.SHA,32)&&v.TextSize>=0&&v.TextSize<=spoolTextLimit&&validHex(v.TextSHA,32)&&
  (v.Engine=="local"||v.Engine=="cloud"&&v.TextSize==0)
 }
 func spoolIdentity(dir string,v spoolOffer)(spoolManifest,error){
@@ -92,13 +96,14 @@ func receiveSpoolMode(c *net.UnixConn,dir,root string,q *autoQueue){
  line,e:=r.ReadSlice('\n');if e!=nil{fail("invalid offer");return}
  dec:=json.NewDecoder(strings.NewReader(string(line)));dec.DisallowUnknownFields()
  if e=dec.Decode(&v);e!=nil||dec.Decode(new(any))!=io.EOF||!spoolValid(v){fail("invalid offer");return}
+ if q==nil&&v.audioFormat()!="wav"{fail("legacy spool requires WAV");return}
  manifest,e:=spoolIdentity(dir,v);if e!=nil{fail(e.Error());return}
  dest:=filepath.Join(root,"ready")
  if q!=nil{if e=q.authorized(manifest);e!=nil{fail(e.Error());return};dest=q.recordDir(manifest.Record)}
  if _,e=os.Lstat(dest);e==nil{
   var old spoolManifest
   if q!=nil&&readPrivate(filepath.Join(dest,"manifest.json"),&old)==nil&&old==manifest&&q.completed(manifest.Record){respond(spoolAck{OK:true,Phase:"done",Record:manifest.Record});return}
-  if readPrivate(filepath.Join(dest,"manifest.json"),&old)==nil&&old==manifest&&verifySpoolFile(filepath.Join(dest,"audio.wav"),v.Size,v.SHA)&&verifySpoolFile(filepath.Join(dest,"transcript.txt"),v.TextSize,v.TextSHA){respond(spoolAck{OK:true,Phase:"staged",Record:manifest.Record});return}
+  if readPrivate(filepath.Join(dest,"manifest.json"),&old)==nil&&old==manifest&&verifySpoolFile(filepath.Join(dest,v.audioName()),v.Size,v.SHA)&&verifySpoolFile(filepath.Join(dest,"transcript.txt"),v.TextSize,v.TextSHA){respond(spoolAck{OK:true,Phase:"staged",Record:manifest.Record});return}
   fail("single test spool occupied");return
  }else if !os.IsNotExist(e){fail("spool unavailable");return}
  // Only one serial client per listener. A failed transfer is never published.
@@ -107,7 +112,7 @@ func receiveSpoolMode(c *net.UnixConn,dir,root string,q *autoQueue){
  if e=syscall.Statfs(root,&space);e!=nil||uint64(space.Bavail)*uint64(space.Bsize)<uint64(v.Size+v.TextSize+spoolReserve){fail("insufficient recording storage reserve");return}
  stage,e:=os.MkdirTemp(root,".incoming-");if e!=nil{fail("spool unavailable");return};defer os.RemoveAll(stage)
  respond(spoolAck{OK:true,Phase:"send",Record:manifest.Record})
- if e=spoolRead(c,r,filepath.Join(stage,"audio.wav"),v.Size,v.SHA);e!=nil{fail("audio transfer incomplete");return}
+ if e=spoolRead(c,r,filepath.Join(stage,v.audioName()),v.Size,v.SHA);e!=nil{fail("audio transfer incomplete");return}
  if e=spoolRead(c,r,filepath.Join(stage,"transcript.txt"),v.TextSize,v.TextSHA);e!=nil{fail("transcript transfer incomplete");return}
  // Bridge checks source identity and recording guard again before sending this byte.
  c.SetReadDeadline(time.Now().Add(5*time.Second))

@@ -20,7 +20,7 @@ import(
 func TestAuthorizedSyncPermitAndRecovery(t *testing.T){
  dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  audio:=[]byte(strings.Repeat("wav",200));txt:=[]byte("本地文字")
- offer:=spoolOffer{"1797315053",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt)}
+ offer:=spoolOffer{"1797315053",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt),""}
  s:=state{Config:config{Schema:1,Revision:1,Engine:"local"},Recordings:[]recordingTask{{offer.ID,offer.Fingerprint,"local","local_done"}}}
  if e:=persist(dir,s);e!=nil{t.Fatal(e)}
  var calls atomic.Int32
@@ -110,7 +110,7 @@ func TestAuthorizedSyncPermitAndRecovery(t *testing.T){
 func TestAutoRunnerPermitAndRecovery(t *testing.T){
  dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  audio:=[]byte(strings.Repeat("wav",200));txt:=[]byte("本地文字")
- offer:=spoolOffer{"1797315053",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt)}
+ offer:=spoolOffer{"1797315053",strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt),"mp3"}
  s:=state{Config:config{Schema:1,Revision:1,Engine:"local"},Recordings:[]recordingTask{{offer.ID,offer.Fingerprint,"local","local_done"}}}
  if e:=persist(dir,s);e!=nil{t.Fatal(e)}
  var calls atomic.Int32
@@ -124,7 +124,7 @@ func TestAutoRunnerPermitAndRecovery(t *testing.T){
   calls.Add(1)
   if r.Header.Get("Authorization")!="Bearer "+strings.Repeat("c",64){http.Error(w,"bad auth",401);return}
   send:=func(v any){_ =json.NewEncoder(w).Encode(v)}
-  id:=syncAudio{1,m.Device,m.Record,"wav",offer.Size,offer.SHA}
+  id:=syncAudio{1,m.Device,m.Record,"mp3",offer.Size,offer.SHA}
   switch r.URL.Path{
   case "/v2/device/identity":
    if hold.Load(){
@@ -137,9 +137,9 @@ func TestAutoRunnerPermitAndRecovery(t *testing.T){
    send(map[string]string{"device_id":m.Device,"model":"E2"})
   case "/v3/android/record":
    var v syncRegistration
-   if json.NewDecoder(r.Body).Decode(&v)!=nil||v.Record!=m.Record||v.Engine!="local"||v.Name!="测试"{http.Error(w,"bad registration",400);return}
+   if json.NewDecoder(r.Body).Decode(&v)!=nil||v.Record!=m.Record||v.Engine!="local"||v.Format!="mp3"||v.Name!="测试"{http.Error(w,"bad registration",400);return}
    send(map[string]string{"record_id":m.Record,"engine":"local"})
-  case "/v1/uploads/status":send(syncReply{syncAudio:id,Offset:offset.Load()})
+  case "/v1/uploads/status":if !strings.Contains(r.Header.Get("X-Sogou-Original-Filename"),"_denoise.mp3"){t.Error("MP3 name not preserved")};send(syncReply{syncAudio:id,Offset:offset.Load()})
   case "/v1/uploads/chunk":offset.Store(offer.Size);send(syncReply{syncAudio:id,Offset:offset.Load()})
   case "/v1/uploads/commit":verified.Store(true);send(syncReply{syncAudio:id,Offset:offset.Load(),Verified:true,Receipt:strings.Repeat("d",64)})
   case "/v3/android/transcript":
@@ -156,7 +156,7 @@ func TestAutoRunnerPermitAndRecovery(t *testing.T){
  var e error;m,e=spoolIdentity(dir,offer);if e!=nil{t.Fatal(e)}
  q,e:=openAutoQueue(dir);if e!=nil{t.Fatal(e)}
  root:=q.recordDir(m.Record);if e=os.MkdirAll(root,0700);e!=nil{t.Fatal(e)}
- for name,data:=range map[string][]byte{"audio.wav":audio,"transcript.txt":txt}{if e=os.WriteFile(filepath.Join(root,name),data,0600);e!=nil{t.Fatal(e)}}
+ for name,data:=range map[string][]byte{"audio.mp3":audio,"transcript.txt":txt}{if e=os.WriteFile(filepath.Join(root,name),data,0600);e!=nil{t.Fatal(e)}}
  if e=atomicJSON(filepath.Join(root,"manifest.json"),m);e!=nil{t.Fatal(e)}
  cloud,e:=newCloud(dir,cloudHTTP(roots));if e!=nil{t.Fatal(e)}
  runner:=&syncRunner{dir:dir,cloud:cloud,auto:q}
@@ -196,7 +196,7 @@ func TestAutoRunnerPermitAndRecovery(t *testing.T){
  }
  c.Close();<-done
  p,e=q.progress(m.Record);if e!=nil||p.Phase!="done"||p.Receipt!=strings.Repeat("d",64)||p.NextAttempt!=0{t.Fatal(p,e)}
- if _,e=os.Stat(filepath.Join(root,"audio.wav"));!os.IsNotExist(e){t.Fatal("verified copy retained",e)}
+ if _,e=os.Stat(filepath.Join(root,"audio.mp3"));!os.IsNotExist(e){t.Fatal("verified copy retained",e)}
  if _,e=runner.command(request{Op:"sync_auto_enable"},0);e!=nil{t.Fatal(e)}
  before:=calls.Load();c,done=connect();c.Close();<-done
  if calls.Load()!=before{t.Fatal("completed upload repeated")}

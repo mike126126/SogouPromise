@@ -16,8 +16,8 @@ func TestAndroidMigrationPreservesQueuesAndPolicy(t *testing.T){
  root:=t.TempDir();if e:=os.Chmod(root,0700);e!=nil{t.Fatal(e)}
  old:=cloudDisk{Schema:1,Device:strings.Repeat("b",32),Token:strings.Repeat("c",64),Origin:"https://old.example.com"}
  if e:=atomicJSON(filepath.Join(root,"cloud-binding.json"),old);e!=nil{t.Fatal(e)}
- offer:=spoolOffer{"100",strings.Repeat("a",64),"local",200,strings.Repeat("d",64),0,digest(nil)}
- pendingOffer:=spoolOffer{"101",strings.Repeat("f",64),"local",300,strings.Repeat("d",64),0,digest(nil)}
+ offer:=spoolOffer{"100",strings.Repeat("a",64),"local",200,strings.Repeat("d",64),0,digest(nil),""}
+ pendingOffer:=spoolOffer{"101",strings.Repeat("f",64),"local",300,strings.Repeat("d",64),0,digest(nil),""}
  if e:=persist(root,state{Config:config{1,1,"local"},Recordings:[]recordingTask{{offer.ID,offer.Fingerprint,"local","local_done"},{pendingOffer.ID,pendingOffer.Fingerprint,"local","local_done"}}});e!=nil{t.Fatal(e)}
  q,e:=openAutoQueue(root);if e!=nil{t.Fatal(e)}
  if e=q.setEnabled(0,true);e!=nil{t.Fatal(e)}

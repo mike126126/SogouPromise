@@ -14,7 +14,7 @@ import (
 func TestAutoQueueAuthorizationDurabilityAndIsolation(t *testing.T){
  dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  audio:=[]byte(strings.Repeat("wave",100));txt:=[]byte("本地文字")
- offer:=func(id string)spoolOffer{return spoolOffer{id,strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt)}}
+ offer:=func(id string)spoolOffer{return spoolOffer{id,strings.Repeat("a",64),"local",int64(len(audio)),digest(audio),int64(len(txt)),digest(txt),""}}
  a,b:=offer("100"),offer("101")
  s:=state{Config:config{Schema:1,Revision:1,Engine:"local"},Recordings:[]recordingTask{{a.ID,a.Fingerprint,"local","local_done"},{b.ID,b.Fingerprint,"local","local_done"}}}
  if e:=persist(dir,s);e!=nil{t.Fatal(e)}
@@ -72,14 +72,14 @@ func TestAutoQueueQuotaAndReclaim(t *testing.T){
  q,e:=openAutoQueue(dir);if e!=nil{t.Fatal(e)}
  var first string
  for i,id:=range []string{"1","2","3","4"}{
-  v:=spoolOffer{id,strings.Repeat("a",64),"local",spoolLimit,strings.Repeat("b",64),0,digest(nil)}
+  v:=spoolOffer{id,strings.Repeat("a",64),"local",spoolLimit,strings.Repeat("b",64),0,digest(nil),""}
   rec:=digest([]byte("android-record-v1\n"+v.ID+"\n"+v.Fingerprint))
   m:=spoolManifest{1,v,strings.Repeat("c",32),strings.Repeat("d",64),rec}
   if e=os.Mkdir(q.recordDir(rec),0700);e!=nil{t.Fatal(e)}
   if e=atomicJSON(filepath.Join(q.recordDir(rec),"manifest.json"),m);e!=nil{t.Fatal(e)}
   if i==0{first=rec}
  }
- next:=spoolOffer{"5",strings.Repeat("a",64),"local",100,strings.Repeat("b",64),0,digest(nil)}
+ next:=spoolOffer{"5",strings.Repeat("a",64),"local",100,strings.Repeat("b",64),0,digest(nil),""}
  if e=q.admit(next);e==nil{t.Fatal("queue byte limit ignored")}
  p,e:=q.progress(first);if e!=nil{t.Fatal(e)}
  p.Phase="done";p.Receipt=strings.Repeat("e",64)

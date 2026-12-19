@@ -139,6 +139,10 @@ func(r *syncRunner) permittedConnection(c *net.UnixConn){
  completedName:=e==nil&&r.auto!=nil&&p.Phase=="done"&&in.OriginalFilename!=""&&p.Created==in.Created
  if e!=nil||r.broken||r.active||p.Record!=in.Record||(!completedName&&p.Phase!="armed"&&p.Phase!="retry")||(!completedName&&r.auto==nil&&p.Attempts>=12)||(!completedName&&r.auto!=nil&&p.NextAttempt>time.Now().Unix()){r.mu.Unlock();return}
  m,e:=r.readyFor(in.Record);if e!=nil||m.Record!=p.Record{r.mu.Unlock();return}
+ if m.Offer.audioFormat()=="mp3"&&in.OriginalFilename!=""{
+  if strings.HasSuffix(strings.ToLower(in.OriginalFilename),".wav"){in.OriginalFilename=in.OriginalFilename[:len(in.OriginalFilename)-4]+"_denoise.mp3"}
+  if !validAndroidOriginalName(in.OriginalFilename)||!strings.HasSuffix(strings.ToLower(in.OriginalFilename),".mp3"){in.OriginalFilename=""}
+ }
  if !completedName{
   if p.Created==""{p.Created=in.Created;p.Name=in.Name}else if p.Created!=in.Created{r.mu.Unlock();return}
   if p.OriginalFilename==""{p.OriginalFilename=in.OriginalFilename}
@@ -168,7 +172,7 @@ func(r *syncRunner) permittedConnection(c *net.UnixConn){
   if completedName{
    name:=in.OriginalFilename;if p.OriginalFilename!=""{name=p.OriginalFilename}
    t,err:=newSyncTransport(r.cloud.client,binding)
-   if err==nil{err=guard()};if err==nil{err=t.reportOriginalName(ctx,syncAudio{1,m.Device,m.Record,"wav",m.Offer.Size,m.Offer.SHA},name)}
+   if err==nil{err=guard()};if err==nil{err=t.reportOriginalName(ctx,syncAudio{1,m.Device,m.Record,m.Offer.audioFormat(),m.Offer.Size,m.Offer.SHA},name)}
    if err==nil&&guard()==nil{done<-1}else{done<-2};return
   }
   root:=filepath.Join(r.dir,"sync-spool-v19","ready");if r.auto!=nil{root=r.auto.recordDir(m.Record)}
@@ -199,20 +203,20 @@ func(r *syncRunner) uploadFrom(ctx context.Context,root string,m spoolManifest,p
  if e:=guard();e!=nil{return "",e}
  if !verifySpoolFile(filepath.Join(root,"transcript.txt"),m.Offer.TextSize,m.Offer.TextSHA){return "",errors.New("local transcript integrity failed")}
  raw,e:=os.ReadFile(filepath.Join(root,"transcript.txt"));if e!=nil||!utf8.Valid(raw)||digest(raw)!=m.Offer.TextSHA{return "",errors.New("local transcript unavailable")}
- f,e:=os.Open(filepath.Join(root,"audio.wav"));if e!=nil{return "",errors.New("private audio unavailable")};defer f.Close()
+ f,e:=os.Open(filepath.Join(root,m.Offer.audioName()));if e!=nil{return "",errors.New("private audio unavailable")};defer f.Close()
  t,e:=newSyncTransport(r.cloud.client,b);if e!=nil{return "",e}
  if e=guard();e!=nil{return "",e}
  var model map[string]string
  if e=t.json(ctx,"/v2/device/identity",map[string]string{"device_id":m.Device,"model":"E2"},&model,nil);e!=nil{return "",e}
  if model["model"]!="E2"||model["device_id"]!=m.Device{return "",errors.New("model confirmation failed")}
- meta:=syncRegistration{m.Device,m.Record,1,p.Created,p.Name,"local","wav",m.Offer.Size,m.Offer.SHA}
+ meta:=syncRegistration{m.Device,m.Record,1,p.Created,p.Name,"local",m.Offer.audioFormat(),m.Offer.Size,m.Offer.SHA}
  ack,e:=t.upload(ctx,meta,f,guard,p.OriginalFilename);if e!=nil{return "",e}
  if e=t.submitLocal(ctx,meta,ack,string(raw),nil,guard);e!=nil{return "",e}
  return ack.Receipt,nil
 }
 
 func validAndroidOriginalName(name string)bool{
- if len(name)==0||len(name)>255||!utf8.ValidString(name)||strings.TrimSpace(name)!=name||strings.HasPrefix(name,".")||strings.ContainsAny(name,"/\\\x00\r\n")||!strings.HasSuffix(strings.ToLower(name),".wav")||len(name)<=4{return false}
+ if len(name)==0||len(name)>255||!utf8.ValidString(name)||strings.TrimSpace(name)!=name||strings.HasPrefix(name,".")||strings.ContainsAny(name,"/\\\x00\r\n")||(!strings.HasSuffix(strings.ToLower(name),".wav")&&!strings.HasSuffix(strings.ToLower(name),".mp3"))||len(name)<=4{return false}
  for _,r:=range name{if r<32||r>=127&&r<=159{return false}}
  return true
 }

@@ -123,7 +123,23 @@ final class CloudSpool {
             if(!hash.equals(m.optString("source_sha256"))||source.length()!=e.size||source.lastModified()!=e.mtime)throw new IOException("Source differs from ASR input");
             JSONObject offer=new JSONObject().put("id",e.id).put("fingerprint",HistoryImport.identity(e)).put("engine","local")
                 .put("size",e.size).put("sha256",hash).put("text_size",text.length).put("text_sha256",sha(text));
-            String record=sendTo(c,e,source,offer,text,guard,"org.sogoupromise.agent.spool.v193");
+            // The WAV remains the ASR source and stable record identity. Only the
+            // original OEM denoised companion becomes the uploaded asset.
+            File chosen=RecordingAudio.preferred(source,System.currentTimeMillis());
+            if(chosen==null)continue;
+            long chosenSize=chosen.length(),chosenMtime=chosen.lastModified();
+            if(chosenSize<=0||chosenSize>MAX)continue;
+            guard.check();Thread.sleep(1500);guard.check();
+            if(!chosen.isFile()||chosen.length()!=chosenSize||chosen.lastModified()!=chosenMtime)continue;
+            if(!chosen.equals(source)){
+                // Reject two OEM rows sharing the same source.
+                int owners=0;for(HistoryImport.Entry row:HistoryImport.catalogAuto(c))if(row.path.equals(e.path))owners++;
+                if(owners!=1)continue;
+                String mp3Hash=sha(chosen,guard);
+                if(chosen.length()!=chosenSize||chosen.lastModified()!=chosenMtime)continue;
+                offer.put("format","mp3").put("size",chosenSize).put("sha256",mp3Hash);
+            }
+            String record=sendTo(c,e,chosen,offer,text,guard,"org.sogoupromise.agent.spool.v193");
             if(!recordId(e).equals(record))throw new IOException("Unexpected automatic record identity");
             return true;
         }
@@ -141,6 +157,8 @@ final class CloudSpool {
         return sendTo(c,e,source,offer,text,guard,"org.sogoupromise.agent.spool.v19");
     }
     private static String sendTo(Context c,HistoryImport.Entry e,File source,JSONObject offer,byte[] text,AutoDispatch.Guard guard,String socket)throws Exception{
+        long audioSize=offer.getLong("size"),audioMtime=source.lastModified();
+        if(source.length()!=audioSize)throw new IOException("Source changed");
         try(LocalSocket s=new LocalSocket()){
             s.connect(new LocalSocketAddress(socket,LocalSocketAddress.Namespace.ABSTRACT));
             s.setSoTimeout(10000);
@@ -151,13 +169,14 @@ final class CloudSpool {
             if("staged".equals(start.optString("phase"))||("org.sogoupromise.agent.spool.v193".equals(socket)&&"done".equals(start.optString("phase"))))return record;
             if(!"send".equals(start.optString("phase")))throw new IOException("Unexpected spool phase");
             try(InputStream audio=new FileInputStream(source)){
-                byte[] buffer=new byte[65536];long left=e.size;
+                byte[] buffer=new byte[65536];long left=audioSize;
                 while(left>0){guard.check();int n=audio.read(buffer,0,(int)Math.min(left,buffer.length));if(n<0)throw new EOFException();out.write(buffer,0,n);left-=n;}
                 if(audio.read()!=-1)throw new IOException("Source grew");
             }
             for(int p=0;p<text.length;){guard.check();int n=Math.min(65536,text.length-p);out.write(text,p,n);p+=n;}
             guard.check();
-            if(source.length()!=e.size||source.lastModified()!=e.mtime)throw new IOException("Source changed");
+            if(source.length()!=audioSize||source.lastModified()!=audioMtime)throw new IOException("Source changed");
+            File original=new File(e.path);if(!original.isFile()||original.length()!=e.size||original.lastModified()!=e.mtime)throw new IOException("ASR source changed");
             boolean present=false;
             for(HistoryImport.Entry fresh:HistoryImport.catalogAuto(c))if(HistoryImport.same(e,fresh))present=true;
             if(!present)throw new IOException("Recording removed");
