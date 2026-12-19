@@ -38,6 +38,9 @@ func TestRecordingImageParentLifecycle(t *testing.T){
  _,data=p.request("GET",api+"record"+recordQ,nil,tok,false,nil,200)
  v=decodeStageA[struct{Items []recordingImageResult}](t,data)
  if v.Items[0].Fusion==nil||v.Items[0].Fusion.Summary!="语音与表格共同说明项目进度"||v.Items[0].Raw[0]!="图片里的文字"{t.Fatal(v)}
+ _,detail:=p.request("GET","/v3/device/content/record"+recordQ,nil,tok,false,nil,200)
+ content:=decodeStageA[deviceContentResult](t,detail)
+ if content.Fusion==nil||len(content.ImagePages)!=1||content.ImagePages[0].SHA!=page.SHA{t.Fatal("device image projection missing",content)}
  p.request("POST",api+"delete"+q+"&confirm=cloud",nil,tok,false,nil,409)
  // Parent tombstone blocks reads and uploads immediately, with cleanup
  // delegated to the ordinary storage worker rather than the UI thread.

@@ -35,6 +35,9 @@ type deviceContentResult struct {
  Raw *transcriptView `json:"raw,omitempty"`
  Segments []pwaTranscriptSegment `json:"segments,omitempty"`
  Fusion *recordingFusionView `json:"recording_fusion,omitempty"`
+ ImagePages []imageDocumentPage `json:"recording_image_pages,omitempty"`
+ ImageOffsets []*int64 `json:"recording_image_offsets_ms,omitempty"`
+ ImageTiming string `json:"recording_image_timing,omitempty"`
 }
 
 func deviceOverview(markdown string) string {
@@ -123,7 +126,14 @@ func (a *api) deviceContent(w http.ResponseWriter,r *http.Request){
  if q.Get("view")=="list"{out.Summary="";writeJSON(w,out);return}
  var document string
  e=s.db.QueryRow("SELECT document_id FROM image_record_links WHERE device_id=? AND record_id=?",req.Device,req.Record).Scan(&document)
- if e==nil{out.Fusion,e=s.recordingFusion(req.Device,document,req.Record);if e!=nil{libraryFail(w,e);return}}else if !errors.Is(e,sql.ErrNoRows){libraryFail(w,e);return}
+ if e==nil{
+  m,_,state,err:=s.imageLoad(req.Device,document);if err!=nil{libraryFail(w,err);return}
+  if state=="stored"&&m.Record==req.Record{
+   out.ImagePages=m.Pages
+   out.ImageOffsets,out.ImageTiming=s.recordingImageOffsets(m)
+   out.Fusion,e=s.recordingFusion(req.Device,document,req.Record);if e!=nil{libraryFail(w,e);return}
+  }
+ }else if !errors.Is(e,sql.ErrNoRows){libraryFail(w,e);return}
  raw,e:=transcriptAt(s.db,req.Device,req.Record,1)
  if e==nil{
   out.Raw=&raw
