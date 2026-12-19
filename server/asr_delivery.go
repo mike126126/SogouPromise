@@ -18,9 +18,10 @@ func(d *dogeStore) asrDirectURL(ctx context.Context,id uploadIdentity)(string,er
  region,creds,host,physical,pathStyle:=d.region,d.creds,d.endpoint,d.physical,d.pathStyle
  d.mu.Unlock()
  if region==""||creds.Access==""||creds.Secret==""||creds.Token!=""{return "",errors.New("direct S3 delivery unavailable")}
- path:="/"+d.objectKey(id)
+ key,e:=d.resolvedKey(id);if e!=nil{return "",e}
+ path:="/"+key
  if pathStyle{path="/"+physical+path}else{host=physical+"."+host}
- u:=url.URL{Scheme:"https",Host:host,Path:path}
+ u:=url.URL{Scheme:"https",Host:host,Path:path,RawPath:s3PathEscape(path)}
  now:=time.Now().UTC()
  date,stamp:=now.Format("20060102"),now.Format("20060102T150405Z")
  scope:=date+"/"+region+"/s3/aws4_request"

@@ -118,6 +118,7 @@ func(a *api) importAudio(w http.ResponseWriter,r *http.Request){
   {"INSERT INTO audio_metadata VALUES(?,?,?,?,?)",[]any{importNamespace,id,format,sha,dur}},
  }
  for _,v:=range statements{if _,e=tx.Exec(v.q,v.args...);e!=nil{http.Error(w,"导入保存失败",503);return}}
+ if validOriginalFilename(name,format){if e=rememberOriginalName(tx,uploadIdentity{1,importNamespace,id,format,n,sha},name);e!=nil{http.Error(w,"原始文件名保存失败",503);return}}
  if e=tx.Commit();e!=nil{http.Error(w,"导入保存失败",503);return}
  committed=true
  writeJSON(w,map[string]string{"record_id":id,"state":"received"})

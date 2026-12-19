@@ -130,6 +130,8 @@ func (p *productionHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.api.registerRecord(w, r)
 	case "/v3/android/record":
 		p.api.androidRegister(w, r)
+	case "/v3/device/library/original-name":
+		p.api.originalNameReport(w, r)
 	case "/v3/android/transcript":
 		p.api.androidTranscript(w, r)
 	case "/v1/admin/records", "/v1/admin/record", "/v1/admin/records/action",

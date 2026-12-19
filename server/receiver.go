@@ -69,6 +69,7 @@ func(a *api)upload(w http.ResponseWriter,r *http.Request){
   reply,e=a.s.uploadStatus(id)
  }
  if e!=nil{http.Error(w,"upload state inconsistent",409);return}
+ if a.production&&action=="status"{if name:=originalNameFromHeader(r,id);name!=""{if e=rememberOriginalName(a.s.db,id,name);e!=nil{http.Error(w,"name persistence unavailable",503);return}}}
  switch action{
  case "status":
  case "chunk":

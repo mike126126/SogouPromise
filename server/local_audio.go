@@ -22,6 +22,8 @@ type localAudioStore struct {
 	dataDir, id string
 	reserve     int64
 	fnos        bool
+	naming      *originalNaming
+	relative    string
 }
 
 func (d *localAudioStore) path() string { return filepath.Join(d.dataDir, localAudioDir) }
@@ -241,8 +243,13 @@ func checkAudioFile(ctx context.Context, r *os.Root, name string, size int64, sh
 // Write a new private file, fsync it, verify the actual bytes, then publish
 // without overwriting an existing object. A crash may leave a private temp
 // file; it never becomes a committed recording or replaces a good copy.
+func audioTempName(name string) string {
+	if len(name)>240{return ".incoming-"+hashHex([]byte(name))}
+	return ".incoming-"+name
+}
+
 func removeAudioTemp(r *os.Root, name string) error {
-	tmp := ".incoming-" + name
+	tmp := audioTempName(name)
 	st, e := r.Lstat(tmp)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil
@@ -262,7 +269,7 @@ func writeAudioFile(ctx context.Context, r *os.Root, name string, src io.Reader,
 	if e := removeAudioTemp(r, name); e != nil {
 		return e
 	}
-	tmp := ".incoming-" + name
+	tmp := audioTempName(name)
 	f, e := r.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY|syscall.O_NOFOLLOW, 0600)
 	if e != nil {
 		return errors.New("local_storage_write_failed")
@@ -297,11 +304,12 @@ func writeAudioFile(ctx context.Context, r *os.Root, name string, src io.Reader,
 }
 
 func (d *localAudioStore) persist(ctx context.Context, id uploadIdentity, path string) error {
-	name, e := localAudioName(id)
+	if d.naming!=nil{return d.naming.persist(ctx,d,id,path)}
+	name, e := d.objectName(id)
 	if e != nil {
 		return e
 	}
-	r, e := d.open()
+	r, e := d.objectRoot(true)
 	if e != nil {
 		return e
 	}
@@ -338,11 +346,12 @@ func (d *localAudioStore) persist(ctx context.Context, id uploadIdentity, path s
 }
 
 func (d *localAudioStore) available(id uploadIdentity) bool {
-	name, e := localAudioName(id)
+	if d.naming!=nil{rel,e:=d.naming.relative(id,true);return e==nil&&d.withRelative(rel).available(id)}
+	name, e := d.objectName(id)
 	if e != nil {
 		return false
 	}
-	r, e := d.open()
+	r, e := d.objectRoot(false)
 	if e != nil {
 		return false
 	}
@@ -357,11 +366,12 @@ func (d *localAudioStore) available(id uploadIdentity) bool {
 }
 
 func (d *localAudioStore) verify(ctx context.Context, id uploadIdentity) bool {
-	name, e := localAudioName(id)
+	if d.naming!=nil{rel,e:=d.naming.relative(id,true);return e==nil&&d.withRelative(rel).verify(ctx,id)}
+	name, e := d.objectName(id)
 	if e != nil {
 		return false
 	}
-	r, e := d.open()
+	r, e := d.objectRoot(false)
 	if e != nil {
 		return false
 	}
@@ -370,14 +380,15 @@ func (d *localAudioStore) verify(ctx context.Context, id uploadIdentity) bool {
 }
 
 func (d *localAudioStore) remove(ctx context.Context, id uploadIdentity) error {
+	if d.naming!=nil{return d.naming.remove(ctx,d,id)}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	name, e := localAudioName(id)
+	name, e := d.objectName(id)
 	if e != nil {
 		return e
 	}
-	r, e := d.open()
+	r, e := d.objectRoot(false)
 	if e != nil {
 		return e
 	}
@@ -408,14 +419,15 @@ type localAudioRange struct {
 func (r localAudioRange) Close() error { return r.file.Close() }
 
 func (d *localAudioStore) openRange(ctx context.Context, id uploadIdentity, start, end int64) (io.ReadCloser, error) {
+	if d.naming!=nil{return d.naming.rangeRead(ctx,d,id,start,end)}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	name, e := localAudioName(id)
+	name, e := d.objectName(id)
 	if e != nil || start < 0 || end < start || end >= id.Bytes {
 		return nil, errors.New("local_storage_invalid_range")
 	}
-	r, e := d.open()
+	r, e := d.objectRoot(false)
 	if e != nil {
 		return nil, e
 	}

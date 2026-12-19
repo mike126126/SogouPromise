@@ -107,6 +107,7 @@ func(c webProviderConfig) destination(s *store)(storageDestination,error){
   }
  default:return storageDestination{},errors.New("invalid storage mode")
  }
+ bindOriginalNaming(remote,s,c.target())
  dest:=storageDestination{target:c.target(),remote:remote}
  switch d:=remote.(type){case *localAudioStore:dest.probe=func(ctx context.Context)error{return d.probe(ctx,false,false)};case *dogeStore:dest.probe=func(ctx context.Context)error{return checkDogeProbe(ctx,d,io.Discard)}}
  return dest,nil

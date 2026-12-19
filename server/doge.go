@@ -33,6 +33,7 @@ type dogeStore struct {
  pathStyle bool
  expiry int64
  mu sync.Mutex
+ naming *originalNaming
 }
 type dogeCredentials struct {
  Access string `json:"accessKeyId"`
@@ -97,11 +98,25 @@ func (d *dogeStore) renew(ctx context.Context) error {
 func (d *dogeStore) objectKey(id uploadIdentity) string{
  return "sogoupromise/"+d.prefix+"/"+id.Device+"/"+id.Record+"/"+id.Format+"-"+id.SHA
 }
-// The key is ASCII and contains only validated identifiers, slash and hyphen.
+func(d *dogeStore) namedKey(id uploadIdentity,rel string)string{
+ if rel==""{return d.objectKey(id)}
+ return "sogoupromise/"+d.prefix+"/audio/"+rel
+}
+// AWS SigV4 requires URI encoding every byte other than unreserved and slash.
+func s3PathEscape(p string)string{
+ const hex="0123456789ABCDEF"
+ var out strings.Builder
+ for i:=0;i<len(p);i++{c:=p[i];if c>='a'&&c<='z'||c>='A'&&c<='Z'||c>='0'&&c<='9'||strings.ContainsRune("-._~/",rune(c)){out.WriteByte(c)}else{out.WriteByte('%');out.WriteByte(hex[c>>4]);out.WriteByte(hex[c&15])}}
+ return out.String()
+}
+func(d *dogeStore) resolvedKey(id uploadIdentity)(string,error){
+ if d.naming==nil{return d.objectKey(id),nil}
+ rel,e:=d.naming.relative(id,true);return d.namedKey(id,rel),e
+}
 func (d *dogeStore) request(ctx context.Context,method,key,digest string, body io.Reader,n int64, signed bool)(*http.Response,error){
  return d.requestRange(ctx,method,key,digest,body,n,signed,"")
 }
-func(d *dogeStore) requestRange(ctx context.Context,method,key,digest string,body io.Reader,n int64,signed bool,rangeHeader string)(*http.Response,error){
+func(d *dogeStore) requestRange(ctx context.Context,method,key,digest string,body io.Reader,n int64,signed bool,rangeHeader string, conditional ...bool)(*http.Response,error){
  d.mu.Lock()
  region:=d.region
  if region==""{if e:=d.renew(ctx);e!=nil{d.mu.Unlock();return nil,e};region="automatic"}
@@ -109,10 +124,12 @@ func(d *dogeStore) requestRange(ctx context.Context,method,key,digest string,bod
  path:="/"+key
  if d.pathStyle{host=d.endpoint;path="/"+d.physical+path}
  creds:=d.creds;d.mu.Unlock()
- req,e:=http.NewRequestWithContext(ctx,method,"https://"+host+path,body);if e!=nil{return nil,e}
+ u:=url.URL{Scheme:"https",Host:host,Path:path,RawPath:s3PathEscape(path)}
+ req,e:=http.NewRequestWithContext(ctx,method,u.String(),body);if e!=nil{return nil,e}
  req.ContentLength=n
  req.Header.Set("Accept-Encoding","identity")
  if rangeHeader!=""{req.Header.Set("Range",rangeHeader)}
+ protect:=len(conditional)>0&&conditional[0];if protect{req.Header.Set("If-None-Match","*")}
  if signed{
   now:=time.Now().UTC()
   date,stamp:=now.Format("20060102"),now.Format("20060102T150405Z")
@@ -121,6 +138,7 @@ func(d *dogeStore) requestRange(ctx context.Context,method,key,digest string,bod
   headers:="host:"+host+"\n"+"x-amz-content-sha256:"+digest+"\n"+"x-amz-date:"+stamp+"\n"
   if creds.Token!=""{req.Header.Set("X-Amz-Security-Token",creds.Token);names+=";x-amz-security-token";headers+="x-amz-security-token:"+creds.Token+"\n"}
   if rangeHeader!=""{names=strings.Replace(names,"host;","host;range;",1);headers="host:"+host+"\nrange:"+rangeHeader+"\n"+strings.TrimPrefix(headers,"host:"+host+"\n")}
+  if protect{names=strings.Replace(names,"host;","host;if-none-match;",1);headers="host:"+host+"\nif-none-match:*\n"+strings.TrimPrefix(headers,"host:"+host+"\n")}
   canon:=method+"\n"+req.URL.EscapedPath()+"\n\n"+headers+"\n"+names+"\n"+digest
   scope:=date+"/"+region+"/s3/aws4_request"
   signing:=mac256(mac256(mac256(mac256([]byte("AWS4"+creds.Secret),date),region),"s3"),"aws4_request")
@@ -177,27 +195,40 @@ func (d *dogeStore) checkPrivate(ctx context.Context) error{
  return nil
 }
 func(d *dogeStore) persist(ctx context.Context,id uploadIdentity,path string)error{
+ if d.naming!=nil{return d.naming.persist(ctx,d,id,path)}
+ return d.persistKey(ctx,id,path,d.objectKey(id),false)
+}
+func(d *dogeStore) persistKey(ctx context.Context,id uploadIdentity,path,key string,protect bool)error{
  if !verifyObject(path,id.Bytes,id.SHA){return errors.New("local_audio_checksum_failed")}
  if e:=d.checkPrivate(ctx);e!=nil{return e}
  f,e:=os.Open(path);if e!=nil{return errors.New("local_audio_unavailable")};defer f.Close()
- key:=d.objectKey(id)
- res,e:=d.request(ctx,"PUT",key,id.SHA,f,id.Bytes,true);if e!=nil{return e}
+ res,e:=d.requestRange(ctx,"PUT",key,id.SHA,f,id.Bytes,true,"",protect);if e!=nil{return e}
  code:=res.StatusCode;closeDoge(res)
- if code!=200&&code!=201{return fmt.Errorf("doge_upload_http_%d",code)}
+ if code!=200&&code!=201&&!(protect&&code==412){return fmt.Errorf("doge_upload_http_%d",code)}
  res,e=d.request(ctx,"GET",key,hashHex(nil),nil,0,true);if e!=nil{return e};defer closeDoge(res)
  if res.StatusCode!=200{return fmt.Errorf("doge_verify_http_%d",res.StatusCode)}
  h:=sha256.New();n,e:=io.Copy(h,io.LimitReader(res.Body,id.Bytes+1))
  if e!=nil||n!=id.Bytes||hex.EncodeToString(h.Sum(nil))!=id.SHA{return errors.New("doge_remote_checksum_failed")}
  return nil
 }
-func(d *dogeStore) remove(ctx context.Context,id uploadIdentity)error{return d.deleteKey(ctx,d.objectKey(id))}
+func(d *dogeStore) remove(ctx context.Context,id uploadIdentity)error{if d.naming!=nil{return d.naming.remove(ctx,d,id)};return d.deleteKey(ctx,d.objectKey(id))}
+func(d *dogeStore) removeNamedVerified(ctx context.Context,id uploadIdentity,key string)error{
+ res,e:=d.request(ctx,"GET",key,hashHex(nil),nil,0,true);if e!=nil{return e}
+ if res.StatusCode==404{res.Body.Close();return nil}
+ if res.StatusCode!=200||res.ContentLength!=id.Bytes{res.Body.Close();return errors.New("named object verification unavailable")}
+ if e=verifyNamedReader(ctx,res.Body,id);e!=nil{return e};return d.deleteKey(ctx,key)
+}
 
 func(d *dogeStore) openRange(ctx context.Context,id uploadIdentity,start,end int64)(io.ReadCloser,error){
+ if d.naming!=nil{return d.naming.rangeRead(ctx,d,id,start,end)}
+ return d.openRangeKey(ctx,id,start,end,d.objectKey(id))
+}
+func(d *dogeStore) openRangeKey(ctx context.Context,id uploadIdentity,start,end int64,key string)(io.ReadCloser,error){
  if start<0||end<start||end>=id.Bytes{return nil,errors.New("invalid_remote_range")}
  full:=start==0&&end==id.Bytes-1
  rangeHeader:=""
  if !full{rangeHeader=fmt.Sprintf("bytes=%d-%d",start,end)}
- res,e:=d.requestRange(ctx,"GET",d.objectKey(id),hashHex(nil),nil,0,true,rangeHeader)
+ res,e:=d.requestRange(ctx,"GET",key,hashHex(nil),nil,0,true,rangeHeader)
  if e!=nil{return nil,e}
  valid:=res.Header.Get("Content-Encoding")==""||res.Header.Get("Content-Encoding")=="identity"
  if full{valid=valid&&res.StatusCode==200&&res.ContentLength==id.Bytes}else{

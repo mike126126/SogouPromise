@@ -60,6 +60,7 @@ func configureStageB(s *store)(*stageB,error){
  newTarget:=d.bucket+"/"+d.prefix
  if target!=""&&target!=newTarget{return nil,errors.New("DogeCloud bucket/prefix differs from persisted configuration; migration required")}
  if _,e=s.db.Exec("INSERT OR IGNORE INTO stageb_config(id,target) VALUES(1,?)",newTarget);e!=nil{return nil,e}
+ bindOriginalNaming(d,s,newTarget)
  b:=&stageB{s:s,remote:d}
  if ai!=nil{b.ai=ai;b.asrModel=ai.asrModel;b.chatModel=ai.chatModel}
  return b,nil
@@ -269,6 +270,7 @@ func(b *stageB) storageStep(ctx context.Context)(bool,error){
  if e:=b.evictVerified();e!=nil{return false,e}
  if ok,e:=b.asset(ctx,true);ok||e!=nil{return ok,e}
  if ok,e:=b.asset(ctx,false);ok||e!=nil{return ok,e}
+ if ok,e:=b.originalNameStep(ctx);ok||e!=nil{return ok,e}
  return b.backfillDuration(ctx)
 }
 func(b *stageB) aiStep(ctx context.Context)(bool,error){
