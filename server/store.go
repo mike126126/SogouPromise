@@ -109,6 +109,7 @@ func openStore(root string)(*store,error){
  if _,e=tx.Exec(androidCompanionSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(imageDocumentSchema);e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec(imageAISchema);e!=nil{tx.Rollback();return fail(e)}
+ if _,e=tx.Exec("UPDATE image_ai_jobs SET state='queued',next_at=0,attempts=0,error='' WHERE state='done' AND EXISTS(SELECT 1 FROM image_record_links i WHERE i.device_id=image_ai_jobs.device_id AND i.document_id=image_ai_jobs.document_id) AND NOT EXISTS(SELECT 1 FROM recording_image_fusions f WHERE f.device_id=image_ai_jobs.device_id AND f.document_id=image_ai_jobs.document_id)");e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec("INSERT OR IGNORE INTO image_ai_jobs(device_id,document_id) SELECT device_id,document_id FROM image_documents WHERE state='stored'");e!=nil{tx.Rollback();return fail(e)}
  if _,e=tx.Exec("CREATE TABLE IF NOT EXISTS sync_settings (id INTEGER PRIMARY KEY CHECK(id=1), backup_original INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS record_primary(device_id TEXT NOT NULL,record_id TEXT NOT NULL,format TEXT NOT NULL CHECK(format IN ('mp3','wav','m4a','aac','flac')),PRIMARY KEY(device_id,record_id))");e!=nil{tx.Rollback();return fail(e)}
  if ver>0&&ver<12{

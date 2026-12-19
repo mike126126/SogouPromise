@@ -25,6 +25,9 @@ type recordingImageResult struct{
  NativeMarks []int64 `json:"native_marks"`
  Raw []string `json:"raw_pages,omitempty"`
  Summary string `json:"image_summary,omitempty"`
+ Offsets []*int64 `json:"offset_ms,omitempty"`
+ Timing string `json:"timing_source,omitempty"`
+ Fusion *recordingFusionView `json:"fusion,omitempty"`
 }
 func(a *api) recordingImages(w http.ResponseWriter,r *http.Request){
  s:=a.s
@@ -43,7 +46,10 @@ func(a *api) recordingImages(w http.ResponseWriter,r *http.Request){
  if e!=nil{libraryFail(w,e);return}
  if m.Record!=rec||state=="deleted"||state=="deleting"{libraryFail(w,liberr(410,"document_deleted","Image group deleted."));return}
  status,e:=s.imageStatus(dev,id,true);if e!=nil{libraryFail(w,e);return}
- out:=recordingImageResult{id,rec,state,status.Processing,m.Pages,m.NativeMarks,status.Raw,status.Summary}
+ out:=recordingImageResult{Document:id,Record:rec,State:state,Processing:status.Processing,Pages:m.Pages,NativeMarks:m.NativeMarks,Raw:status.Raw,Summary:status.Summary}
+ out.Offsets,out.Timing=s.recordingImageOffsets(m)
+ out.Fusion,e=s.recordingFusion(dev,id,rec);if e!=nil{libraryFail(w,e);return}
+ if out.Fusion!=nil{out.Summary=""}
  writeJSON(w,map[string]any{"items":[]recordingImageResult{out}})
 }
 // Called by the existing storage worker, independently of AI availability.
@@ -67,6 +73,8 @@ func(b *stageB) recordingImageCleanup(ctx context.Context)(bool,error){
  if e==nil{
   _,e=tx.Exec("UPDATE image_documents SET state='deleting' WHERE device_id=? AND document_id=?",dev,id)
   if e==nil{_,e=tx.Exec("DELETE FROM image_ai_jobs WHERE device_id=? AND document_id=?",dev,id)}
+  if e==nil{_,e=tx.Exec("DELETE FROM recording_image_visuals WHERE device_id=? AND document_id=?",dev,id)}
+  if e==nil{_,e=tx.Exec("DELETE FROM recording_image_fusions WHERE device_id=? AND document_id=?",dev,id)}
   if e==nil{_,e=tx.Exec("DELETE FROM image_ocr_pages WHERE device_id=? AND document_id=?",dev,id)}
   if e==nil{e=tx.Commit()};_ =tx.Rollback()
  }

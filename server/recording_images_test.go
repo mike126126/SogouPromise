@@ -1,5 +1,8 @@
 package main
 import("bytes";"context";"image";"image/jpeg";"net/http";"os";"path/filepath";"strings";"testing")
+type fakeRecordingVision struct{fakeDocumentAI;fused string}
+func(a *fakeRecordingVision) recognizeRecording(_ context.Context,_ []byte)(string,string,error){return "图片里的文字","一张表格",nil}
+func(a *fakeRecordingVision) fuseRecording(_ context.Context,input string)(imageSummary,error){a.fused=input;return imageSummary{"融合标题","语音与表格共同说明项目进度"},nil}
 func TestRecordingImageParentLifecycle(t *testing.T){
  dir:=t.TempDir();if e:=os.Chmod(dir,0700);e!=nil{t.Fatal(e)}
  if e:=adminFromStdin(dir,testUser,false,strings.NewReader(testPass));e!=nil{t.Fatal(e)}
@@ -28,6 +31,13 @@ func TestRecordingImageParentLifecycle(t *testing.T){
  _,data:=p.request("GET",api+"record"+recordQ,nil,tok,false,nil,200)
  v:=decodeStageA[struct{Items []recordingImageResult}](t,data)
  if len(v.Items)!=1||v.Items[0].NativeMarks[0]!=5000||v.Items[0].Record!=rec||v.Items[0].State!="stored"{t.Fatal(v)}
+ if _,e=s.db.Exec("INSERT INTO ai_jobs(device_id,record_id,kind,template,state,result) VALUES(?,?,'asr','','done','真实录音内容')",dev,rec);e!=nil{t.Fatal(e)}
+ ai:=&fakeRecordingVision{}
+ for i:=0;i<2;i++{if ok,e:=s.phaseB.imageStepWith(context.Background(),ai);!ok||e!=nil{t.Fatal(ok,e)}}
+ if !strings.Contains(ai.fused,"真实录音内容")||!strings.Contains(ai.fused,"图片里的文字")||!strings.Contains(ai.fused,"一张表格"){t.Fatal("missing combined evidence",ai.fused)}
+ _,data=p.request("GET",api+"record"+recordQ,nil,tok,false,nil,200)
+ v=decodeStageA[struct{Items []recordingImageResult}](t,data)
+ if v.Items[0].Fusion==nil||v.Items[0].Fusion.Summary!="语音与表格共同说明项目进度"||v.Items[0].Raw[0]!="图片里的文字"{t.Fatal(v)}
  p.request("POST",api+"delete"+q+"&confirm=cloud",nil,tok,false,nil,409)
  // Parent tombstone blocks reads and uploads immediately, with cleanup
  // delegated to the ordinary storage worker rather than the UI thread.

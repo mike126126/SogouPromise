@@ -34,6 +34,7 @@ type deviceContentResult struct {
  Overview string `json:"overview"`
  Raw *transcriptView `json:"raw,omitempty"`
  Segments []pwaTranscriptSegment `json:"segments,omitempty"`
+ Fusion *recordingFusionView `json:"recording_fusion,omitempty"`
 }
 
 func deviceOverview(markdown string) string {
@@ -120,6 +121,9 @@ func (a *api) deviceContent(w http.ResponseWriter,r *http.Request){
  }
  // List rows request metadata only, with no full transcript/summary.
  if q.Get("view")=="list"{out.Summary="";writeJSON(w,out);return}
+ var document string
+ e=s.db.QueryRow("SELECT document_id FROM image_record_links WHERE device_id=? AND record_id=?",req.Device,req.Record).Scan(&document)
+ if e==nil{out.Fusion,e=s.recordingFusion(req.Device,document,req.Record);if e!=nil{libraryFail(w,e);return}}else if !errors.Is(e,sql.ErrNoRows){libraryFail(w,e);return}
  raw,e:=transcriptAt(s.db,req.Device,req.Record,1)
  if e==nil{
   out.Raw=&raw
