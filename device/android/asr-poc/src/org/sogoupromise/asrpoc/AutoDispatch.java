@@ -28,6 +28,7 @@ final class AutoDispatch {
     static void attach(Activity a,Start work){
         start=work;
         if(!"com.sogou.iot.dolphin.launcher".equals(a.getPackageName()))return;
+        NativeAudioCompanion.trigger();
         try{
             Object repo=a.getClass().getMethod("getRecord").invoke(a);
             Object next=repo.getClass().getMethod("getRecordStatus").invoke(repo);
@@ -44,7 +45,7 @@ final class AutoDispatch {
                     if("onChanged".equals(m.getName())&&args!=null&&args.length==1&&args[0] instanceof Integer){
                         int value=(Integer)args[0];
                         LiveCaption.recordState(value);
-                        if(value==2&&(previous==1||previous==3))transitions++;
+                        if(value==2&&(previous==1||previous==3)){transitions++;NativeAudioCompanion.trigger();}
                         if(value==2)schedule(6000);
                         previous=value;
                     }

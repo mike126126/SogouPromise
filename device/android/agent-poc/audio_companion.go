@@ -1,6 +1,6 @@
 package main
 
-import("bufio";"bytes";"context";"encoding/json";"errors";"io";"net";"net/http";"net/url";"os";"strings";"time")
+import("bufio";"bytes";"context";"encoding/json";"errors";"io";"net";"net/http";"net/url";"os";"sort";"strings";"time")
 
 const companionSocket="@org.sogoupromise.agent.companion.v1"
 type companionPlan struct{
@@ -24,6 +24,7 @@ func(t *syncTransport) companionPlan(ctx context.Context,record string)(companio
  return plan,nil
 }
 type companionRequest struct{
+ List bool `json:"list,omitempty"`
  Record string `json:"record_id"`
  Binding string `json:"binding"`
  Format string `json:"format,omitempty"`
@@ -32,6 +33,7 @@ type companionRequest struct{
  SHA string `json:"sha256,omitempty"`
 }
 func(r companionRequest)valid()bool{
+ if r.List{return r.Record==""&&r.Binding==""&&r.Format==""&&r.Name==""&&r.Size==0&&r.SHA==""}
  if !validHex(r.Record,32)||!validHex(r.Binding,32){return false}
  if r.Format==""{return r.Size==0&&r.Name==""&&r.SHA==""}
  return (r.Format=="wav"||r.Format=="mp3")&&r.Size>44&&r.Size<=64<<20&&validHex(r.SHA,32)&&validAndroidOriginalName(r.Name)&&strings.HasSuffix(r.Name,"."+r.Format)
@@ -39,10 +41,38 @@ func(r companionRequest)valid()bool{
 type companionReply struct{
  OK bool `json:"ok"`
  Plan companionPlan `json:"plan"`
+ Records []string `json:"records,omitempty"`
+ Binding string `json:"binding,omitempty"`
 }
 func companionReplyTo(c *net.UnixConn,p companionReply){
  _=c.SetWriteDeadline(time.Now().Add(3*time.Second))
  if _,e:=c.Write([]byte{1});e==nil{_=json.NewEncoder(c).Encode(p)}
+}
+// Only completed, locally authenticated receipts are eligible. The legacy
+// single-record preview is read-only here; its state is never rewritten.
+func companionParent(q *autoQueue,id string)(spoolManifest,error){
+ if q.completed(id){return q.ready(id)}
+ r:=syncRunner{dir:q.dir}
+ p,e:=r.read();if e!=nil||p.Phase!="done"||p.Record!=id{return spoolManifest{},errors.New("no completed parent")}
+ m,e:=r.ready();if e!=nil||m.Record!=id||q.authorized(m)!=nil{return spoolManifest{},errors.New("legacy receipt mismatch")}
+ return m,nil
+}
+func companionRecords(q *autoQueue,binding string,device string)([]string,error){
+ files,e:=os.ReadDir(q.root);if e!=nil{return nil,e}
+ seen:=map[string]bool{}
+ for _,f:=range files{
+  if !f.IsDir()||!strings.HasPrefix(f.Name(),"ready-"){continue}
+  id:=strings.TrimPrefix(f.Name(),"ready-")
+  if !validHex(id,32){continue}
+  m,e:=companionParent(q,id)
+  if e==nil&&m.Binding==binding&&m.Device==device{seen[id]=true}
+ }
+ r:=syncRunner{dir:q.dir};p,e:=r.read()
+ if e==nil&&p.Phase=="done"{
+  m,e:=companionParent(q,p.Record);if e==nil&&m.Binding==binding&&m.Device==device{seen[p.Record]=true}
+ }
+ if len(seen)>autoQueueMaxRecords+1{return nil,errors.New("companion receipt limit")}
+ ids:=make([]string,0,len(seen));for id:=range seen{ids=append(ids,id)};sort.Strings(ids);return ids,nil
 }
 func(m *cloudManager) companionConnection(c *net.UnixConn){
  defer c.Close()
@@ -54,15 +84,18 @@ func(m *cloudManager) companionConnection(c *net.UnixConn){
  if dec.Decode(&in)!=nil||dec.Decode(new(any))!=io.EOF||!in.valid(){return}
  if !androidMigrationRead(){return};defer androidMigrationGate.RUnlock()
  m.mu.Lock();binding:=m.disk
- if m.active||m.storageFailed||m.syncCancel!=nil||binding.Token==""||binding.Pending!=nil||migrationFingerprint(binding)!=in.Binding{m.mu.Unlock();return}
+ if m.active||m.storageFailed||m.syncCancel!=nil||binding.Token==""||binding.Pending!=nil||(!in.List&&migrationFingerprint(binding)!=in.Binding){m.mu.Unlock();return}
  ctx,cancel:=context.WithTimeout(context.Background(),3*time.Minute)
  m.syncCancel=cancel;m.mu.Unlock()
  defer func(){cancel();m.mu.Lock();m.syncCancel=nil;m.mu.Unlock()}()
  q:=autoQueue{dir:m.dir,root:m.dir+"/sync-spool-v193"}
- manifest,e:=q.ready(in.Record)
- if e!=nil||manifest.Binding!=in.Binding||manifest.Device!=binding.Device||!q.completed(in.Record){return}
  if !q.enabled(){return}
- if in.Format!=""&&in.Format==manifest.Offer.audioFormat(){return}
+ var manifest spoolManifest
+ if !in.List{
+  manifest,e=companionParent(&q,in.Record)
+  if e!=nil||manifest.Binding!=in.Binding||manifest.Device!=binding.Device{return}
+  if in.Format!=""&&in.Format==manifest.Offer.audioFormat(){return}
+ }
  _=c.SetWriteDeadline(time.Now().Add(2*time.Second));if _,e=c.Write([]byte{2});e!=nil{return}
  var file *os.File
  if in.Format!=""{
@@ -70,6 +103,11 @@ func(m *cloudManager) companionConnection(c *net.UnixConn){
  }
  _=c.SetReadDeadline(time.Now().Add(2*time.Second))
  if b,e:=reader.ReadByte();e!=nil||b!=1{return}
+ if in.List{
+  ids,e:=companionRecords(&q,migrationFingerprint(binding),binding.Device)
+  if e!=nil||!q.enabled(){return}
+  companionReplyTo(c,companionReply{OK:true,Records:ids,Binding:migrationFingerprint(binding)});return
+ }
  t,e:=newSyncTransport(m.client,binding);if e!=nil{return}
  guard:=func()error{
   if e:=ctx.Err();e!=nil{return e}
