@@ -7,6 +7,7 @@ import (
  "errors"
  "io"
  "net/http"
+ "net/url"
  "os"
  "path/filepath"
  "sort"
@@ -21,6 +22,8 @@ type librarySyncState struct{
  nextStatus,nextRecord time.Time
  after string
  absentSince map[string]time.Time
+ reportedNames map[string]bool
+ nextNameReport time.Time
 }
 type agentLibraryStatus struct{
  Device string `json:"device_id"`
@@ -48,7 +51,7 @@ type agentLibraryReport struct{
  Local string `json:"local_state"`
  ExplicitDelete bool `json:"explicit_delete,omitempty"`
 }
-func(c *uploadClient) libraryCall(ctx context.Context,method,path string,body,out any)error{
+func(c *uploadClient) libraryCall(ctx context.Context,method,path string,body,out any, originalName ...string)error{
  var raw []byte
  var e error
  if body!=nil{raw,e=json.Marshal(body);if e!=nil{return e}}
@@ -56,6 +59,7 @@ func(c *uploadClient) libraryCall(ctx context.Context,method,path string,body,ou
  if body!=nil{req.Header.Set("Content-Type","application/json")}
  req.Header.Set("Accept","application/json")
  req.Header.Set("Authorization","Bearer "+c.token)
+ if len(originalName)>0&&originalName[0]!=""{req.Header.Set("X-Sogou-Original-Filename",url.QueryEscape(originalName[0]))}
  resp,e:=c.client.Do(req)
  if e!=nil{if ctx.Err()!=nil{return ctx.Err()};return errSyncOffline}
  defer resp.Body.Close()
@@ -158,6 +162,7 @@ func(s *librarySyncState) tick(ctx context.Context,c *uploadClient,b managedDisk
  // file anomaly. Validate the remote tombstone before using its metadata.
  if remote.CloudDeleted==0&&remote.Name==remote.Created&&seen.Records[id]!=nil&&seen.Records[id].Name!=""{_ =liveRegister(ctx,c,b.Device,seen.Records[id])}
  if remote.CloudDeleted!=0&&remote.CloudState!="deleted"{return errors.New("invalid cloud tombstone")}
+ if remote.CloudDeleted==0{s.reportOriginalNames(ctx,c,b.Device,saved,root,guard,now)}
  observed:=s.confirmedLocal(id,observeLocalRecord(saved,seen.Records[id],root),now)
  if remote.CloudDeleted!=0{
   if !guard(){return errRecordingBusy}
@@ -178,3 +183,24 @@ func(s *librarySyncState) tick(ctx context.Context,c *uploadClient,b managedDisk
  if reply.CloudDeleted!=0{return suppressCloudRecord(d,path,id)}
  return nil
 }
+
+ // Historical name backfill is advisory and uses only previously verified
+ // queue identities. An old server returning 404 cannot block any upload.
+ func(s *librarySyncState) reportOriginalNames(ctx context.Context,c *uploadClient,device string,r *record,root string,guard func()bool,now time.Time){
+  if r==nil||now.Before(s.nextNameReport)||!guard(){return}
+  if s.reportedNames==nil{s.reportedNames=map[string]bool{}}
+  for _,a:=range []*asset{r.MP3,r.WAV}{
+   if a==nil||!verified(a)||!validDigest(a.SHA256)||a.Size<=0||!inside(root,a.Path)||filepath.Clean(a.Path)!=a.Path{continue}
+   f:=format(a.Path);if f==""{continue}
+   id:=uploadIdentity{protocolVersion,device,r.ID,f,a.Size,a.SHA256}
+   key:=r.ID+"/"+f+"/"+a.SHA256;if s.reportedNames[key]{continue}
+   var reply struct{Saved bool `json:"saved"`}
+   e:=guarded(ctx,guard,func(ctx context.Context)error{
+    ctx,cancel:=context.WithTimeout(ctx,4*time.Second);defer cancel()
+    return c.libraryCall(ctx,"POST","/v3/device/library/original-name",id,&reply,filepath.Base(a.Path))
+   })
+   if e==nil&&reply.Saved||libraryHTTP(e,422){s.reportedNames[key]=true}else if libraryHTTP(e,404){s.nextNameReport=now.Add(5*time.Minute);return}
+   // One bounded metadata request per observer tick.
+   return
+  }
+ }

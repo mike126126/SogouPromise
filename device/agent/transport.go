@@ -14,6 +14,7 @@ import (
  "net/http"
  "net/url"
  "os"
+ "path/filepath"
  "strconv"
  "strings"
  "time"
@@ -74,7 +75,7 @@ type uploadStepError struct{step string; err error}
 func(e uploadStepError) Error()string{return e.step+": "+e.err.Error()}
 func(e uploadStepError) Unwrap()error{return e.err}
 func uploadHTTPStage(err error)(string,int){var h requestFailure;var step uploadStepError;if !errors.As(err,&h){return "",0};if errors.As(err,&step){return step.step,h.status};return "upload",h.status}
-func (c *uploadClient) call(ctx context.Context, action string, id uploadIdentity, input any)(uploadReply,error){
+func (c *uploadClient) call(ctx context.Context, action string, id uploadIdentity, input any, originalName ...string)(uploadReply,error){
  var reply uploadReply
  var payload []byte
  var e error
@@ -94,6 +95,7 @@ func (c *uploadClient) call(ctx context.Context, action string, id uploadIdentit
  }else{req.Header.Set("Content-Type","application/json")}
  req.Header.Set("Authorization","Bearer "+c.token)
  req.Header.Set("Accept","application/json")
+ if action=="status"&&len(originalName)>0&&originalName[0]!=""{req.Header.Set("X-Sogou-Original-Filename",url.QueryEscape(originalName[0]))}
  resp,e:=c.client.Do(req)
  if e!=nil{if ctx.Err()!=nil{return reply,ctx.Err()};return reply,errors.New("HTTPS request failed")}
  defer resp.Body.Close()
@@ -185,7 +187,7 @@ func transferOne(ctx context.Context,c *uploadClient,s *state,root string,guard 
   h:=a.SHA256
   id:=uploadIdentity{protocolVersion,s.DeviceID,item.RecordID,item.Format,a.Size,h}
   if !guard(){return errRecordingBusy}
-  r,e:=c.call(ctx,"status",id,id);if e!=nil{return e}
+  r,e:=c.call(ctx,"status",id,id,filepath.Base(a.Path));if e!=nil{return e}
   if !r.Verified {
    if !guard(){return errRecordingBusy}
    if !sourceStillMatches(root,a,f){return errSourceChanged}

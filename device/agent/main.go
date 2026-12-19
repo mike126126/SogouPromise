@@ -25,7 +25,7 @@ import (
  "time"
 )
 
-const version = "0.14.0-sync-recovery.1"
+const version = "0.14.0-original-name.1"
 const schema = 1
 const dbQuery = "PRAGMA query_only=ON; SELECT id,coalesce(recordType,-1),hex(coalesce(createTime,'')),hex(coalesce(filekey,'')),hex(coalesce(playbackPath,'')),hex(coalesce(waveFormPath,'')),hex(coalesce(titleName,'')) FROM record_table ORDER BY id;"
 
