@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"io"
@@ -86,8 +87,9 @@ func TestFeedbackTencentLongAudioAndTimestamps(t *testing.T) {
 		reply := ""
 		switch req.Header.Get("X-TC-Action") {
 		case "CreateRecTask":
-			if v["EngineModelType"] != "16k_zh" || v["ResTextFormat"] != float64(3) || !strings.Contains(v["Url"].(string), "token=") {
-				t.Fatalf("incorrect request %#v", v)
+			data, ok := v["Data"].(string)
+			if v["EngineModelType"] != "16k_zh" || v["ResTextFormat"] != float64(3) || v["SourceType"] != float64(1) || v["DataLen"] != float64(len(raw)) || !ok || data != base64.StdEncoding.EncodeToString(raw) || v["Url"] != nil {
+				t.Fatal("incorrect inline recognition request")
 			}
 			reply = `{"Response":{"Data":{"TaskId":123}}}`
 		case "DescribeTaskStatus":
@@ -101,6 +103,14 @@ func TestFeedbackTencentLongAudioAndTimestamps(t *testing.T) {
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply)), Header: make(http.Header)}, nil
 	})}
 	b := &stageB{s: s, tencent: &tencentASR{"fake-id", "fake-key", "https://test.invalid", client}}
+	// A larger file still uses the scoped URL, without loading it into memory.
+	longID := id
+	longID.Bytes = 5_000_001
+	payload, err := b.tencentTaskPayload(context.Background(), longID)
+	link, ok := payload["Url"].(string)
+	if err != nil || !ok || !strings.Contains(link, "token=") || payload["SourceType"] != 0 || payload["Data"] != nil {
+		t.Fatal("incorrect long audio URL payload", err)
+	}
 	w := aiWork{device: d, record: r, id: id, kind: "asr"}
 	if _, _, e = b.transcribeTencent(context.Background(), w); e != errASRPending {
 		t.Fatalf("submit %v", e)
