@@ -61,6 +61,18 @@ func TestE2DocumentOriginalFilesAndDeletion(t *testing.T){
  _,raw=p.request("GET",api+"detail"+q,nil,tok,false,nil,200)
  v=decodeStageA[imageDocumentStatus](t,raw)
  if v.Processing!="done"||v.Title!="智能文档标题"||v.Summary!="文档总结"||len(v.Raw)!=2||v.Raw[0]!="第1页原文\n"||v.Raw[1]!="第2页原文\n"{t.Fatalf("bad image result %+v",v)}
+ // The PWA library is administrator-only; no device token can read
+ // other devices' documents, and original bytes are served without caching.
+ adminAPI:="/v1/admin/images/"
+ p.request("GET",adminAPI+"list",nil,tok,false,nil,401)
+ _,listing:=p.request("GET",adminAPI+"list",nil,"",true,nil,200)
+ list:=decodeStageA[struct{Items []imageLibraryRow;Total int}](t,listing)
+ if list.Total!=1||len(list.Items)!=1||list.Items[0].Title!="智能文档标题"||list.Items[0].Count!=2{t.Fatalf("invalid library %+v",list)}
+ p.request("GET",adminAPI+"detail"+q,nil,tok,false,nil,401)
+ p.request("GET",adminAPI+"detail"+q,nil,"",true,nil,200)
+ res,original:=p.request("GET",adminAPI+"original"+q+"&ordinal=0",nil,"",true,nil,200)
+ if res.Header.Get("Content-Type")!="image/jpeg"||!bytes.Equal(original,data){t.Fatal("PWA original changed")}
+ p.request("GET",adminAPI+"original"+q+"&ordinal=2",nil,"",true,nil,400)
  neighbor:=filepath.Join(d.path(),"搜狗 E2-"+dev,"2026.12/12.19/20261219_213750_interview.wav")
  if e=os.WriteFile(neighbor,[]byte("keep"),0600);e!=nil{t.Fatal(e)}
  p.request("GET",api+"status"+q,nil,other,false,nil,401)
@@ -69,6 +81,8 @@ func TestE2DocumentOriginalFilesAndDeletion(t *testing.T){
  for _,page:=range m.Pages{if _,e=os.Stat(filepath.Join(d.path(),imageOriginalPath(dev,page)));!os.IsNotExist(e){t.Fatal("image not deleted",e)}}
  if _,e=os.Stat(neighbor);e!=nil{t.Fatal("neighbor deleted",e)}
  var count int;if e=s.db.QueryRow("SELECT (SELECT count(*) FROM image_ai_jobs)+(SELECT count(*) FROM image_ocr_pages)").Scan(&count);e!=nil||count!=0{t.Fatal("OCR results retained",count,e)}
+ p.request("GET",adminAPI+"detail"+q,nil,"",true,nil,410)
+ p.request("GET",adminAPI+"original"+q+"&ordinal=0",nil,"",true,nil,410)
  p.request("POST",api+"register",m,tok,false,nil,410)
  send("0",data,410)
  p.request("POST",api+"delete"+q+"&confirm=cloud",nil,tok,false,nil,200)
