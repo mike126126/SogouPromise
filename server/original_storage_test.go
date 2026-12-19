@@ -107,10 +107,15 @@ func TestOriginalNameLocalDualMigration(t *testing.T){
  // Dual storage can use a verified cloud replica independently of the
  // initial or current NAS role; a missing receipt must not sign a URL.
  cloud:=&dogeStore{prefix:"test",physical:"private",endpoint:"example.invalid",region:"test",creds:dogeCredentials{Access:"test",Secret:"secret"}}
+ bindOriginalNaming(cloud,s,z)
  probes:=0
+ reject:=false
  cloud.client=&http.Client{Transport:originalNameTransport(func(r *http.Request)(*http.Response,error){
   probes++
-  if r.Header.Get("Range")!="bytes=0-0"||r.URL.Query().Get("X-Amz-Signature")==""{t.Fatal("invalid preflight")}
+  if r.Header.Get("Range")!="bytes=0-0"||r.URL.Query().Get("X-Amz-Signature")==""||r.Header.Get("Authorization")!=""{t.Fatal("invalid preflight")}
+  if r.URL.EscapedPath()!=s3PathEscape("/"+cloud.namedKey(id,rel))&&!cloud.pathStyle{t.Fatal("wrong named object")}
+  if cloud.pathStyle&&r.URL.EscapedPath()!=s3PathEscape("/private/"+cloud.namedKey(id,rel)){t.Fatal("wrong path-style named object")}
+  if reject{return &http.Response{StatusCode:403,Header:make(http.Header),Body:io.NopCloser(strings.NewReader(""))},nil}
   return &http.Response{StatusCode:206,ContentLength:1,Header:http.Header{"Content-Range":[]string{"bytes 0-0/"+strconv.FormatInt(id.Bytes,10)}},Body:io.NopCloser(bytes.NewReader(raw[:1]))},nil
  })}
  mixed:=&dualStore{s:s,home:dual.home,backup:storageDestination{target:z,remote:cloud}}
@@ -124,6 +129,16 @@ func TestOriginalNameLocalDualMigration(t *testing.T){
  longID:=id;longID.Bytes=5_000_001
  if p,e:=delivery.tencentTaskPayload(ctx,longID);e==nil||p!=nil{t.Fatal("large cloud task fell back to NAS")}
  if _,e=s.db.Exec("UPDATE storage_copies SET verified=1 WHERE target=?",z);e!=nil{t.Fatal(e)}
+ // The active cloud, the standby cloud, and the single cloud use the
+ // identical named object, including spaces, Unicode and special bytes.
+ if _,e=s.db.Exec("UPDATE storage_roles SET active=? WHERE id=1",z);e!=nil{t.Fatal(e)}
+ payload,e=delivery.tencentTaskPayload(ctx,id);if e!=nil||payload["SourceType"]!=0||probes!=3{t.Fatal("active cloud URL not selected",e)}
+ cloud.pathStyle=true
+ single:=&stageB{s:s,remote:cloud,tencent:delivery.tencent}
+ payload,e=single.tencentTaskPayload(ctx,id);if e!=nil||payload["SourceType"]!=0||!strings.HasPrefix(payload["Url"].(string),"https://example.invalid/private/")||probes!=4{t.Fatal("single cloud URL not selected",e)}
+ reject=true
+ if link,e=single.asrDeliveryURL(ctx,id);e==nil||link!=""{t.Fatal("failed signed link fell back to NAS")}
+ if probes!=5{t.Fatal("missing rejected preflight")}
  // Same name of another recording is assigned a distinct directory.
  rec2:=strings.Repeat("b",64);p.request("POST","/v3/sync/record",liveMetadata{dev,rec2,7,"2026-12-18 11:24:27"},token,false,nil,200)
  id2:=id;id2.Record=rec2

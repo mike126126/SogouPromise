@@ -7,6 +7,7 @@ import (
  "fmt"
  "net/http"
  "net/url"
+ "log"
  "io"
  "os"
  "strings"
@@ -23,7 +24,7 @@ func(d *dogeStore) asrDirectURL(ctx context.Context,id uploadIdentity)(string,er
  creds,host,physical,pathStyle,expiry:=d.creds,d.endpoint,d.physical,d.pathStyle,d.expiry
  d.mu.Unlock()
  if creds.Access==""||creds.Secret==""||host==""||physical==""{return "",errors.New("direct S3 delivery unavailable")}
- key,e:=d.resolvedKey(id);if e!=nil{return "",e}
+ key,e:=d.resolvedKey(id);if e!=nil{return "",errors.New("direct URL object resolution failed")}
  path:="/"+key
  if pathStyle{path="/"+physical+path}else{host=physical+"."+host}
  u:=url.URL{Scheme:"https",Host:host,Path:path,RawPath:s3PathEscape(path)}
@@ -44,7 +45,8 @@ func(d *dogeStore) asrDirectURL(ctx context.Context,id uploadIdentity)(string,er
  req,e:=http.NewRequestWithContext(check,"GET",u.String(),nil);if e!=nil{return "",errors.New("direct URL invalid")}
  req.Header.Set("Range","bytes=0-0");req.Header.Set("Accept-Encoding","identity")
  res,e:=d.client.Do(req);if e!=nil{return "",errors.New("direct URL preflight unavailable")};defer res.Body.Close()
- if res.StatusCode!=206||res.ContentLength!=1||res.Header.Get("Content-Range")!=fmt.Sprintf("bytes 0-0/%d",id.Bytes){return "",errors.New("direct URL preflight invalid range")}
+ if res.StatusCode!=206{return "",fmt.Errorf("direct URL preflight HTTP %d",res.StatusCode)}
+ if res.ContentLength!=1||res.Header.Get("Content-Range")!=fmt.Sprintf("bytes 0-0/%d",id.Bytes){return "",errors.New("direct URL preflight invalid range")}
  return u.String(),nil
 }
 // The asynchronous API accepts up to 5 MB of binary audio inline. Keep
@@ -77,13 +79,13 @@ func(b *stageB) asrCloudURL(ctx context.Context,id uploadIdentity)(string,bool,e
   for _,dest:=range []storageDestination{active,standby}{
    d,ok:=dest.remote.(*dogeStore);if !ok{continue};cloud=true
    verified,e:=dual.receipt(dest.target,id);if e!=nil{return "",true,e}
-   if verified{if u,e:=d.asrDirectURL(ctx,id);e==nil{return u,true,nil}}
+   if verified{if u,e:=d.asrDirectURL(ctx,id);e==nil{return u,true,nil}else{log.Printf("Tencent ASR cloud URL preflight failed: %s",e)}}
   }
   return "",cloud,nil
  }
  if d,ok:=b.remote.(*dogeStore);ok{
   // Single storage tasks are selected from verified remote_assets.
-  u,e:=d.asrDirectURL(ctx,id);if e!=nil{return "",true,nil};return u,true,nil
+  u,e:=d.asrDirectURL(ctx,id);if e!=nil{log.Printf("Tencent ASR cloud URL preflight failed: %s",e);return "",true,nil};return u,true,nil
  }
  return "",false,nil
 }
