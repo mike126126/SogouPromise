@@ -33,15 +33,25 @@ final class NativeImageTransport {
         return r;
     }
     static JSONObject extract(NativeImageManifest m,AutoDispatch.Guard guard)throws Exception{
+        return transfer(m,null,guard);
+    }
+    static JSONObject recording(NativeImageManifest m,HistoryImport.Entry entry,AutoDispatch.Guard guard)throws Exception{
+        if(entry==null||m.sessionId!=Long.parseLong(entry.id))throw new IOException("Recording ownership mismatch");
+        return transfer(m,CloudSpool.recordId(entry),guard);
+    }
+    private static JSONObject transfer(NativeImageManifest m,String record,AutoDispatch.Guard guard)throws Exception{
         if(Looper.myLooper()==Looper.getMainLooper())throw new IOException("Image extraction on main thread");
-        String id=documentId(m.groupId);
+        String id=documentId(m.groupId);boolean recording=record!=null;
+        JSONArray marks=new JSONArray();
         JSONArray pages=new JSONArray();long total=0;
         for(NativeImageManifest.Page p:m.pages){
-            if(!OemImagePath.validRelative(p.relativePath,false))throw new IOException("Recording attachment is not a document");
+            if(!OemImagePath.validRelative(p.relativePath,recording))throw new IOException("Image type mismatch");
+            if(recording){if(p.markTime<0)throw new IOException("Native image mark unknown");marks.put(p.markTime);}
             total+=p.size;if(total>128L*1024*1024)throw new IOException("Document exceeds upload limit");
             pages.put(page(p));
         }
         JSONObject register=request("register",id,null).put("title",m.title).put("pages",pages);
+        if(recording)register.put("record_id",record).put("native_marks",marks);
         JSONObject reply=call(register,null,guard);
         String binding=reply.getString("binding");
         JSONObject result=reply.getJSONObject("result");
@@ -51,7 +61,9 @@ final class NativeImageTransport {
         for(NativeImageManifest.Page p:m.pages){
             if(stored.contains(p.ordinal))continue;
             guard.check();
-            reply=call(request("page",id,binding).put("page",page(p)),p,guard);
+            JSONObject req=request("page",id,binding).put("page",page(p));
+            if(recording)req.put("record_id",record);
+            reply=call(req,p,guard);
             result=reply.getJSONObject("result");
         }
         return result;
@@ -87,7 +99,7 @@ final class NativeImageTransport {
             if(page!=null){
                 File base=Environment.getExternalStorageDirectory().getCanonicalFile();
                 File source=new File(base,page.relativePath).getCanonicalFile();
-                if(!page.relativePath.equals(OemImagePath.relative(base,source,false))||
+                if(!page.relativePath.equals(OemImagePath.relative(base,source,request.has("record_id")))||
                     !source.isFile()||source.length()!=page.size||source.lastModified()!=page.mtime)
                     throw new IOException("Original image changed");
                 try(InputStream image=new FileInputStream(source)){

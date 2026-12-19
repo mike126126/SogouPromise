@@ -123,7 +123,8 @@ public final class Probe implements IXposedHookLoadPackage {
                     boolean cloudPending=false;
                     if(CloudSpool.enabled()){
                         PowerPolicy.Lease power=new PowerPolicy.Lease(app);
-                        try{cloudPending=CloudSpool.reconcileAuto(app,queue,()->{guard.check();power.check();});}
+                        try{cloudPending=CloudSpool.reconcileAuto(app,queue,()->{guard.check();power.check();});
+                            if(!cloudPending)cloudPending=NativeRecordingImages.reconcile(app,()->{guard.check();power.check();});}
                         catch(Exception deferred){diagnostic("Automatic spool deferred: "+deferred.getClass().getSimpleName());cloudPending=true;}
                         finally{if(!power.release()){unsafeEngine=true;throw new IOException("Spool wake lock release failed");}}
                         try{if(CloudUpload.attemptAuto(app,guard::check))cloudPending=true;}
@@ -236,6 +237,8 @@ public final class Probe implements IXposedHookLoadPackage {
                 }catch(Throwable e){diagnostic("History UI hook unavailable: "+e);}
                 try{NativeListStatus.install(p.classLoader);}
                 catch(Throwable e){diagnostic("Native list status hook unavailable: "+e);}
+                try{NativeRecordingImages.install(p.classLoader);}
+                catch(Throwable e){diagnostic("Recording image DAO unavailable: "+e.getClass().getSimpleName());}
                 try{NativeDocumentDetail.install(p.classLoader);}
                 catch(Throwable e){diagnostic("Native document detail unavailable: "+e.getClass().getSimpleName());}
                 try{NativeDocumentList.install(p.classLoader);}

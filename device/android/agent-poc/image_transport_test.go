@@ -8,6 +8,9 @@ func TestDocumentTransportOriginalAndScope(t *testing.T){
  register:=imageRequest{Op:"register",Document:doc,Title:"原厂文档",Pages:[]documentPage{page}}
  if !register.valid(){t.Fatal("valid document rejected")}
  bad:=page;bad.Relative=strings.ReplaceAll(bad.Relative,"_doc.jpg","_rec.jpg");if bad.valid(){t.Fatal("record photo accepted")}
+ if !bad.validFor(true){t.Fatal("record photo rejected in correct scope")}
+ linked:=imageRequest{Op:"register",Document:doc,Title:"插图",Record:strings.Repeat("6",64),NativeMarks:[]int64{12},Pages:[]documentPage{bad}}
+ if !linked.valid(){t.Fatal("linked image rejected")};linked.NativeMarks=nil;if linked.valid(){t.Fatal("missing native mark accepted")}
  bad=page;bad.Relative="2026.12/12.18/20261219_213751_238_doc.jpg";if bad.valid(){t.Fatal("invalid date accepted")}
  bad=page;bad.Relative="../"+page.Relative;if bad.valid(){t.Fatal("traversal accepted")}
  srv:=httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){

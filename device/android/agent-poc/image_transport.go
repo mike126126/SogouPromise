@@ -42,6 +42,8 @@ type imageRequest struct {
  Title string `json:"title,omitempty"`
  Pages []documentPage `json:"pages,omitempty"`
  Page *documentPage `json:"page,omitempty"`
+ Record string `json:"record_id,omitempty"`
+ NativeMarks []int64 `json:"native_marks,omitempty"`
 }
 type imageResult struct {
  Document string `json:"document_id"`
@@ -60,26 +62,32 @@ type imageReply struct {
  Result *imageResult `json:"result,omitempty"`
 }
 var documentPathPattern=regexp.MustCompile(`^([0-9]{4})\.([0-9]{2})/([0-9]{2})\.([0-9]{2})/([0-9]{8})_([0-9]{6})_[0-9]{3}_doc\.jpg$`)
-func(p documentPage)valid()bool{
+func(p documentPage)valid()bool{return p.validFor(false)}
+func(p documentPage)validFor(recording bool)bool{
  if !validHex(p.ID,32)||!validHex(p.SHA,32)||p.Ordinal<0||p.Ordinal>=100||p.Size<4||p.Size>imageSizeLimit{return false}
- m:=documentPathPattern.FindStringSubmatch(p.Relative)
+ rel:=p.Relative
+ if recording{if !strings.HasSuffix(rel,"_rec.jpg"){return false};rel=strings.TrimSuffix(rel,"_rec.jpg")+"_doc.jpg"}
+ m:=documentPathPattern.FindStringSubmatch(rel)
  if m==nil||m[2]!=m[3]||m[5]!=m[1]+m[2]+m[4]{return false}
  t,e:=time.Parse("20060102150405",m[5]+m[6])
  return e==nil&&t.Year()>=2000&&t.Year()<=2099
 }
 func(r imageRequest)valid()bool{
  if !validHex(r.Document,32)||(r.Binding!=""&&!validHex(r.Binding,32)){return false}
+ if r.Record!=""&&!validHex(r.Record,32){return false}
+ if r.Record==""&&len(r.NativeMarks)!=0{return false}
  switch r.Op{
  case "register":
   if r.Page!=nil||len(r.Pages)<1||len(r.Pages)>100||len(r.Title)>512||strings.TrimSpace(r.Title)==""||!utf8.ValidString(r.Title)||strings.IndexFunc(r.Title,unicode.IsControl)>=0{return false}
+  if r.Record!=""{if len(r.NativeMarks)!=len(r.Pages){return false};for _,mark:=range r.NativeMarks{if mark<0{return false}}}
   ids,paths:=map[string]bool{},map[string]bool{};var total int64
   for i,p:=range r.Pages{
-   if !p.valid()||p.Ordinal!=i||ids[p.ID]||paths[p.Relative]{return false}
+   if !p.validFor(r.Record!="")||p.Ordinal!=i||ids[p.ID]||paths[p.Relative]{return false}
    total+=p.Size;ids[p.ID]=true;paths[p.Relative]=true
   }
   return total<=128<<20
- case "page":return r.Binding!=""&&r.Page!=nil&&r.Page.valid()&&r.Title==""&&len(r.Pages)==0
- case "status","detail","retry","delete_cloud":return r.Page==nil&&r.Title==""&&len(r.Pages)==0
+ case "page":return r.Binding!=""&&r.Page!=nil&&r.Page.validFor(r.Record!="")&&r.Title==""&&len(r.Pages)==0&&len(r.NativeMarks)==0
+ case "status","detail","retry","delete_cloud":return r.Record==""&&r.Page==nil&&r.Title==""&&len(r.Pages)==0&&len(r.NativeMarks)==0
  }
  return false
 }
@@ -100,7 +108,9 @@ func(t *syncTransport) image(ctx context.Context,in imageRequest,original io.Rea
  var n int64;ctype:="application/json"
  switch in.Op{
  case "register":
-  raw,e:=json.Marshal(map[string]any{"device_id":t.binding.Device,"document_id":in.Document,"title":in.Title,"extract":true,"pages":in.Pages})
+  manifest:=map[string]any{"device_id":t.binding.Device,"document_id":in.Document,"title":in.Title,"extract":true,"pages":in.Pages}
+  if in.Record!=""{manifest["record_id"]=in.Record;manifest["native_marks"]=in.NativeMarks}
+  raw,e:=json.Marshal(manifest)
   if e!=nil{return result,e};body=bytes.NewReader(raw);n=int64(len(raw));method="POST"
  case "page":
   if original==nil{return result,errors.New("missing original image")}
@@ -171,6 +181,10 @@ func(m *cloudManager) imageConnection(c *net.UnixConn){
  ctx,cancel:=context.WithTimeout(context.Background(),3*time.Minute)
  m.syncCancel=cancel;m.mu.Unlock()
  defer func(){cancel();m.mu.Lock();m.syncCancel=nil;m.mu.Unlock()}()
+ if in.Record!=""{
+  q:=autoQueue{dir:m.dir,root:m.dir+"/sync-spool-v193"};manifest,err:=q.manifest(in.Record)
+  if err!=nil||manifest.Device!=binding.Device||manifest.Binding!=migrationFingerprint(binding)||!q.completed(in.Record){sendImageReply(c,imageReply{Error:"no verified parent recording receipt"});return}
+ }
  // Tell the caller that the private session is ready before any media bytes.
  _=c.SetWriteDeadline(time.Now().Add(2*time.Second));if _,e=c.Write([]byte{2});e!=nil{return}
  var file *os.File
