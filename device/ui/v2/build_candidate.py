@@ -26,7 +26,7 @@ Loader {
 id:v2
 parent:mainWindow.contentItem
 width:320;height:320
-z:99
+z:101
 visible:status===Loader.Ready&&stack.currentItem===page&&!global.isMemoRecording
 source:"file:///userdata/e1-ui-preview-v11/V2Host.qml"
 onLoaded:{item.nativeStack=stack;item.mit=mITRecordManage;item.music=musicRecordManage;item.device=devManage;item.globalState=global;item.bluetooth=btManager;item.meetingPage=Qt.binding(function(){return mitRecordLoader.item})}
