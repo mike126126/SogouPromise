@@ -156,23 +156,42 @@ Item {
             root._syncingPage = false
         }
 
+        property bool _gestureActive: false
+
         onDragStarted: {
             root._dragStartIndex = pager.currentIndex
             root._dragStartOffset = pager.offset
+            pager._gestureActive = true
         }
 
         onDragEnded: {
             if (root.totalPages <= 1) return
             var d = root.offsetDelta(root._dragStartOffset, pager.offset, root.totalPages)
-            // Short thumb swipes (>= 20% of screen width = ~64px) commit cleanly without bounce-back
-            if (pager.currentIndex === root._dragStartIndex && Math.abs(d) >= 0.20) {
-                if (d < 0) pager.incrementCurrentIndex()
-                else pager.decrementCurrentIndex()
+            // Only assist slow short drags where PathView is NOT already flicking
+            // and would otherwise snap back to _dragStartIndex.
+            if (!pager.flicking && pager.currentIndex === root._dragStartIndex && Math.abs(d) >= 0.20 && Math.abs(d) < 0.50) {
+                var step = d < 0 ? 1 : -1
+                pager.currentIndex = root.wrapIndex(root._dragStartIndex + step)
             }
+        }
+
+        onMovementEnded: {
+            pager._gestureActive = false
         }
 
         onCurrentIndexChanged: {
             if (!root._syncingPage && currentIndex >= 0 && currentIndex < root.totalPages) {
+                if (pager._gestureActive && root.totalPages > 2) {
+                    var delta = root.offsetDelta(root._dragStartIndex, currentIndex, root.totalPages)
+                    if (Math.abs(delta) > 1) {
+                        root._syncingPage = true
+                        var clamped = root.wrapIndex(root._dragStartIndex + (delta > 0 ? 1 : -1))
+                        pager.currentIndex = clamped
+                        root.page = clamped
+                        root._syncingPage = false
+                        return
+                    }
+                }
                 root._syncingPage = true
                 root.page = currentIndex
                 root._syncingPage = false

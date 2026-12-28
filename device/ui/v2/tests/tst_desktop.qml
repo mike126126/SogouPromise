@@ -144,6 +144,45 @@ Item {
             compare(desktop.page, 0)
         }
 
+        function test_fastFlickAdvancesExactlyOnePage() {
+            // Fast flicks (90-105px in 60-80ms) must ALWAYS change page by EXACTLY 1, never 2.
+            function fastFlick(x1, x2) {
+                mousePress(desktop, x1, 160, Qt.LeftButton)
+                mouseMove(desktop, x1 + (x2 - x1) * 0.35, 160, 20, Qt.LeftButton)
+                mouseMove(desktop, x1 + (x2 - x1) * 0.7, 160, 20, Qt.LeftButton)
+                mouseMove(desktop, x2, 160, 25, Qt.LeftButton)
+                mouseRelease(desktop, x2, 160, Qt.LeftButton)
+                wait(400)
+            }
+
+            // Menu 1 (2) forward -> 3, backward -> 1
+            desktop.page = 2; wait(60)
+            fastFlick(210, 110)
+            compare(desktop.page, 3)
+
+            desktop.page = 2; wait(60)
+            fastFlick(110, 210)
+            compare(desktop.page, 1)
+
+            // Home (1) forward -> 2, backward -> 0
+            desktop.page = 1; wait(60)
+            fastFlick(210, 110)
+            compare(desktop.page, 2)
+
+            desktop.page = 1; wait(60)
+            fastFlick(110, 210)
+            compare(desktop.page, 0)
+
+            // Transcription (0) forward -> 1, backward -> 3
+            desktop.page = 0; wait(60)
+            fastFlick(210, 110)
+            compare(desktop.page, 1)
+
+            desktop.page = 0; wait(60)
+            fastFlick(110, 210)
+            compare(desktop.page, 3)
+        }
+
         function test_overflowingTranscriptHorizontalExit() {
             // Force overflowing vertical content so Flickable.interactive === true
             var lines = []
