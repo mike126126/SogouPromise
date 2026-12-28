@@ -111,26 +111,6 @@ Item {
         halfRadar:host.currentMode===2||host.currentMode===Constant.MusicMode
         transcriptText:host.liveText
         transcriptStatus:host.currentMode===Constant.MusicMode?"音乐模式暂不支持实时转写":host.liveStatus
-        quickMode:host.currentMode
-        quickBusy:host.busy()
-        onQuickBrightnessSet:{
-            if(host.device){
-                if(typeof host.device.slotSetBrightness==="function")host.device.slotSetBrightness(value)
-                else if(typeof host.device.setBrightness==="function")host.device.setBrightness(value)
-            }
-        }
-        onQuickVolumeSet:{
-            if(host.device){
-                if(typeof host.device.slotSetVolume==="function")host.device.slotSetVolume(value)
-                else if(typeof host.device.setVolume==="function")host.device.setVolume(value)
-            }
-        }
-        onQuickModeSelected:{
-            if(!host.busy()&&host.globalState&&host.mit){
-                host.globalState.sessionMode=mode
-                if(typeof host.mit.slotChooseRecordMode==="function")host.mit.slotChooseRecordMode(mode)
-            }
-        }
         statusComponent:Component{
             Row{
                 spacing:4;height:24

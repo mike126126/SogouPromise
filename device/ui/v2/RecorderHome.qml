@@ -13,20 +13,21 @@ Item {
     property int recordState:2
     property bool blinkOn:true
     property bool idleSamplesAvailable:false
+    property bool showHeader:true
     // The native header adapter provides the actual right-hand status icons.
     property Component statusComponent
     function appendLevel(v){wave.appendLevel(v)}
     function confirmMark(){wave.confirmMark()}
     Timer {interval:500;repeat:true;running:root.recordState===1;onTriggered:root.blinkOn=!root.blinkOn;onRunningChanged:if(!running)root.blinkOn=true}
     Rectangle{anchors.fill:parent;color:"#000"}
-    Text{id:clock;x:12;y:5;text:root.clockText;color:"white";font.pixelSize:16;font.bold:true}
+    Text{id:clock;x:12;y:5;visible:root.showHeader;text:root.clockText;color:"white";font.pixelSize:16;font.bold:true}
     Rectangle {
         x:clock.x+clock.implicitWidth+6;y:5;height:24;radius:12;color:"#242426"
         width:Math.max(0,Math.min(mode.implicitWidth+16,status.x-x-6))
-        visible:root.modeText.length>0&&width>8
+        visible:root.showHeader&&root.modeText.length>0&&width>8
         Text{id:mode;anchors.centerIn:parent;width:Math.max(0,parent.width-12);elide:Text.ElideRight;text:root.modeText;color:"#FF9500";font.pixelSize:14;horizontalAlignment:Text.AlignHCenter}
     }
-    Loader{id:status;anchors.right:parent.right;anchors.rightMargin:10;y:4;sourceComponent:root.statusComponent}
+    Loader{id:status;anchors.right:parent.right;anchors.rightMargin:10;y:4;visible:root.showHeader;sourceComponent:root.statusComponent}
     Text{
         x:10;y:31;width:300;height:81;text:root.durationText;color:"white";font.pixelSize:76
         font.family:"DejaVu Sans Mono";fontSizeMode:Text.HorizontalFit;minimumPixelSize:48

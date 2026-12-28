@@ -13,7 +13,7 @@ SUM="$HERE/SHA256SUMS"
 BUILDER="$HERE/device/ui/v2/build_candidate.py"
 OEM_SHA="d21daad748015a655560fa13779e8d70442ba80c0b5b37f8c0d6b824ce332800"
 UI="/userdata/e1-ui-preview-v11"
-COMPONENTS=(Desktop.qml PagedMenu.qml QuickControls.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml)
+COMPONENTS=(Desktop.qml PagedMenu.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml)
 
 [ "$#" = 0 ] || die '无需参数；多设备时请设置 E1_SERIAL'
 [ -f "$SUM" ] && [ -f "$BUILDER" ] || die '请先完整解压 GitHub Actions 构建包'
@@ -101,24 +101,27 @@ backup=$(remote "umask 077; mktemp -d '$UI/ui2-backup.XXXXXX'")
 # Keep exact list of files to install in sync with COMPONENTS + SogouE1
 result=$(remote "set -e
 [ \"\$(cat /proc/sys/kernel/random/boot_id)\" = '$boot' ]
-for f in SogouE1 Desktop.qml PagedMenu.qml QuickControls.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
+for f in SogouE1 Desktop.qml PagedMenu.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
     [ -f '$stage'/\"\$f\" ] && [ ! -L '$stage'/\"\$f\" ]
 done
-for f in SogouE1 Desktop.qml Honeycomb.qml PagedMenu.qml QuickControls.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
+for f in SogouE1 Desktop.qml Honeycomb.qml QuickControls.qml PagedMenu.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
     if [ -f '$UI'/\"\$f\" ] && [ ! -L '$UI'/\"\$f\" ]; then
         cp -p '$UI'/\"\$f\" '$backup'/\"\$f\"
     fi
 done
 chmod 755 '$stage/SogouE1'
-for f in Desktop.qml PagedMenu.qml QuickControls.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
+for f in Desktop.qml PagedMenu.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
     chmod 644 '$stage'/\"\$f\"
 done
 sync
-for f in SogouE1 Desktop.qml PagedMenu.qml QuickControls.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
+for f in SogouE1 Desktop.qml PagedMenu.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
     mv -f '$stage'/\"\$f\" '$UI'/\"\$f\"
 done
 if [ -f '$UI/PagedMenu.qml' ] && [ -f '$UI/Honeycomb.qml' ]; then
     rm -f '$UI/Honeycomb.qml'
+fi
+if [ -f '$UI/QuickControls.qml' ]; then
+    rm -f '$UI/QuickControls.qml'
 fi
 rmdir '$stage' 2>/dev/null || true
 sync

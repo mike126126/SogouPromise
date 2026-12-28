@@ -17,12 +17,10 @@ Item {
         id: desktop
         anchors.fill: parent
         clockText: "10:28"
+        modeText: "会议模式"
     }
 
     SignalSpy { id: nativeSpy; target: desktop; signalName: "openNativePage" }
-    SignalSpy { id: quickBrightSpy; target: desktop; signalName: "quickBrightnessSet" }
-    SignalSpy { id: quickVolSpy; target: desktop; signalName: "quickVolumeSet" }
-    SignalSpy { id: quickModeSpy; target: desktop; signalName: "quickModeSelected" }
 
     TestCase {
         name: "E1UIV2"
@@ -39,35 +37,28 @@ Item {
             ["internal", "内录", "#FF5A36"]
         ]
 
-        function findById(rootItem, targetName) {
-            return findChild(rootItem, targetName)
-        }
-
         function swipe(x1, y1, x2, y2) {
             mousePress(desktop, x1, y1, Qt.LeftButton)
-            mouseMove(desktop, (x1 + x2) / 2, (y1 + y2) / 2, 10, Qt.LeftButton)
-            mouseMove(desktop, x2, y2, 10, Qt.LeftButton)
+            mouseMove(desktop, x1 + (x2 - x1) * 0.35, y1 + (y2 - y1) * 0.35, 16, Qt.LeftButton)
+            mouseMove(desktop, x1 + (x2 - x1) * 0.7, y1 + (y2 - y1) * 0.7, 16, Qt.LeftButton)
+            mouseMove(desktop, x2, y2, 16, Qt.LeftButton)
             mouseRelease(desktop, x2, y2, Qt.LeftButton)
-            wait(220)
+            wait(280)
         }
 
         function init() {
             desktop.menuItems = defaultMenuItems.slice(0)
+            desktop.modeText = "会议模式"
             desktop.page = 1
             desktop.subpage = ""
             desktop.powerVisible = false
-            desktop.quickVisible = false
             nativeSpy.clear()
-            quickBrightSpy.clear()
-            quickVolSpy.clear()
-            quickModeSpy.clear()
             wave.recordState = 2
             wave.reset()
-            wait(20)
+            wait(60)
         }
 
         function test_defaultBootPageAndInventory() {
-            // Default boot page is Recording Home (index 1)
             compare(desktop.page, 1)
             compare(desktop.menuPages.length, 2)
             compare(desktop.totalPages, 4)
@@ -78,7 +69,6 @@ Item {
                 verify(!keys[item[0]])
                 keys[item[0]] = true
             }
-            // Page 1 exact matrix
             compare(desktop.menuPages[0][0][0], "files")
             compare(desktop.menuPages[0][0][1], "录音文件")
             compare(desktop.menuPages[0][0][2], "#FF9500")
@@ -91,7 +81,6 @@ Item {
             compare(desktop.menuPages[0][3][0], "cloud")
             compare(desktop.menuPages[0][3][1], "云同步")
             compare(desktop.menuPages[0][3][2], "#30D158")
-            // Page 2 exact matrix
             compare(desktop.menuPages[1][0][0], "sysSettings")
             compare(desktop.menuPages[1][0][1], "系统设置")
             compare(desktop.menuPages[1][0][2], "#636366")
@@ -104,7 +93,6 @@ Item {
             compare(desktop.menuPages[1][3][0], "internal")
             compare(desktop.menuPages[1][3][1], "内录")
             compare(desktop.menuPages[1][3][2], "#FF5A36")
-            // Scattered honeycomb shortcuts must not be top-level items
             verify(!keys.mode)
             verify(!keys.noise)
             verify(!keys.about)
@@ -113,47 +101,57 @@ Item {
         function test_circularWrapForwardAndBackward() {
             // Forward (swipe right-to-left, dx < 0): 1 -> 2 -> 3 -> 0 -> 1
             compare(desktop.page, 1)
-            swipe(240, 150, 80, 150)
+            swipe(240, 160, 70, 160)
             compare(desktop.page, 2)
-            swipe(240, 150, 80, 150)
+            swipe(240, 160, 70, 160)
             compare(desktop.page, 3)
-            swipe(240, 150, 80, 150)
+            swipe(240, 160, 70, 160)
             compare(desktop.page, 0)
-            // Swipe left on Transcription header bar to wrap forward to Home (1)
-            swipe(240, 50, 80, 50)
+            // Swipe left starting DIRECTLY inside the Transcription Flickable text area
+            swipe(240, 160, 70, 160)
             compare(desktop.page, 1)
 
             // Backward (swipe left-to-right, dx > 0): 1 -> 0 -> 3 -> 2 -> 1
-            swipe(80, 150, 240, 150)
+            swipe(70, 160, 240, 160)
             compare(desktop.page, 0)
-            // Swipe right on Transcription header bar to wrap backward to Menu Page 2 (3)
-            swipe(80, 50, 240, 50)
+            // Swipe right starting DIRECTLY inside the Transcription Flickable text area
+            swipe(70, 160, 240, 160)
             compare(desktop.page, 3)
-            swipe(80, 150, 240, 150)
+            swipe(70, 160, 240, 160)
             compare(desktop.page, 2)
-            swipe(80, 150, 240, 150)
+            swipe(70, 160, 240, 160)
             compare(desktop.page, 1)
         }
 
+        function test_shortFastFlickMenu1ToMenu2() {
+            desktop.page = 2
+            wait(60)
+            // Fast short thumb flick (~90px over 32ms) must commit Menu 1 -> Menu 2
+            mousePress(desktop, 200, 160, Qt.LeftButton)
+            mouseMove(desktop, 155, 160, 16, Qt.LeftButton)
+            mouseMove(desktop, 110, 160, 16, Qt.LeftButton)
+            mouseRelease(desktop, 110, 160, Qt.LeftButton)
+            wait(320)
+            compare(desktop.page, 3)
+        }
+
         function test_dynamicPageCountAndWrapForFutureMenuPage() {
-            // Adding a 9th menu item must dynamically create Page 3 (totalPages = 5)
             var expanded = defaultMenuItems.slice(0)
             expanded.push(["futureTool", "测试扩展", "#0A84FF"])
             desktop.menuItems = expanded
-            wait(20)
+            wait(80)
             compare(desktop.menuPages.length, 3)
             compare(desktop.totalPages, 5)
 
-            // Wrap 0 <-> 4 dynamically
             desktop.page = 0
-            swipe(80, 50, 240, 50)
+            wait(80)
+            swipe(70, 160, 240, 160)
             compare(desktop.page, 4)
-            swipe(240, 150, 80, 150)
+            swipe(240, 160, 70, 160)
             compare(desktop.page, 0)
         }
 
-        function test_stationaryStatusBarAndDots() {
-            // Capture statusBar & pageDots positions via child inspection
+        function test_stationaryStatusBarWithLiveModeAndDots() {
             var statusBar = null
             var pageDots = null
             var children = desktop.children
@@ -166,25 +164,45 @@ Item {
             verify(pageDots !== null)
             var sx0 = statusBar.x, sy0 = statusBar.y
             var dx0 = pageDots.x, dy0 = pageDots.y
-            compare(pageDots.children.length >= 4, true)
+            // Verify live mode pill is inside the stationary statusBar
+            var foundModeText = false
+            for (var j = 0; j < statusBar.children.length; j++) {
+                var sc = statusBar.children[j]
+                if (sc.children && sc.children.length === 1 && sc.children[0].text === "会议模式") {
+                    foundModeText = true
+                }
+            }
+            verify(foundModeText)
 
-            swipe(240, 150, 80, 150) // -> page 2
+            // Switch live mode dynamically and swipe through all pages
+            desktop.modeText = "采访模式"
+            wait(20)
+            swipe(240, 160, 70, 160) // -> page 2
             compare(statusBar.x, sx0)
             compare(statusBar.y, sy0)
             compare(pageDots.x, dx0)
             compare(pageDots.y, dy0)
 
-            swipe(240, 150, 80, 150) // -> page 3
+            swipe(240, 160, 70, 160) // -> page 3
             compare(statusBar.x, sx0)
             compare(statusBar.y, sy0)
             compare(pageDots.x, dx0)
             compare(pageDots.y, dy0)
+
+            // Confirm mode pill text updated live
+            var updatedModeText = false
+            for (var k = 0; k < statusBar.children.length; k++) {
+                var uk = statusBar.children[k]
+                if (uk.children && uk.children.length === 1 && uk.children[0].text === "采访模式") {
+                    updatedModeText = true
+                }
+            }
+            verify(updatedModeText)
         }
 
         function test_dragOnTileDoesNotTap() {
             desktop.page = 2
-            wait(20)
-            // Start drag right on top of the top-left 88x88 tile (center 86, 99)
+            wait(60)
             swipe(86, 99, 250, 99)
             compare(desktop.page, 1)
             compare(nativeSpy.count, 0)
@@ -192,50 +210,32 @@ Item {
         }
 
         function test_tileTapAndSubpageBackPreservesExactIndex() {
-            // Menu Page 1 (index 2): tap top-left tile (files)
             desktop.page = 2
-            wait(20)
+            wait(60)
             mouseClick(desktop, 86, 99, Qt.LeftButton)
             compare(nativeSpy.count, 1)
             compare(nativeSpy.signalArguments[0][0], "files")
             compare(desktop.page, 2)
 
-            // Menu Page 1 (index 2): open placeholder music & back preserves index 2
             desktop.openFunction("music")
             compare(desktop.subpage, "music")
             desktop.back()
             compare(desktop.subpage, "")
             compare(desktop.page, 2)
 
-            // Menu Page 2 (index 3): tap top-right tile (memo)
             nativeSpy.clear()
             desktop.page = 3
-            wait(20)
+            wait(60)
             mouseClick(desktop, 234, 99, Qt.LeftButton)
             compare(nativeSpy.count, 1)
             compare(nativeSpy.signalArguments[0][0], "memo")
             compare(desktop.page, 3)
 
-            // Menu Page 2 (index 3): open placeholder translate & back preserves index 3
             desktop.openFunction("translate")
             compare(desktop.subpage, "translate")
             desktop.back()
             compare(desktop.subpage, "")
             compare(desktop.page, 3)
-        }
-
-        function test_topEdgePullDownOpensQuickControls() {
-            compare(desktop.quickVisible, false)
-            // Swipe down from top status bar (y: 6 -> y: 120)
-            mousePress(desktop, 160, 6, Qt.LeftButton)
-            mouseMove(desktop, 160, 64, 10, Qt.LeftButton)
-            mouseMove(desktop, 160, 120, 10, Qt.LeftButton)
-            mouseRelease(desktop, 160, 120, Qt.LeftButton)
-            wait(20)
-            compare(desktop.quickVisible, true)
-            // Dismiss via back()
-            desktop.back()
-            compare(desktop.quickVisible, false)
         }
 
         function test_wave() {

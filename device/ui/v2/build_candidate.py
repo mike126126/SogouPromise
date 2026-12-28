@@ -48,7 +48,7 @@ PATCHES = {
  "/sogou/qmls/home_pages/SogouHomePage.qml": ("3cf4c3a1761052a9e04f32096563ba1afff09fd1c58095af55b25395901dee00", HOME),
  "/sogou/qmls/public_pages/GlobalPoweroffToast.qml": ("990427399302aed315b82956236e578d198880ca5da7c522f6d60ae3c7e99e17", POWER),
 }
-COMPONENTS = ("Desktop.qml", "PagedMenu.qml", "QuickControls.qml", "MenuGlyph.qml", "RecordingWave.qml",
+COMPONENTS = ("Desktop.qml", "PagedMenu.qml", "MenuGlyph.qml", "RecordingWave.qml",
  "RecorderHome.qml", "NativeRoutes.js", "V2Host.qml", "V2Power.qml")
 
 def sha(data):return hashlib.sha256(data).hexdigest()

@@ -10,28 +10,23 @@ Item {
     signal openNativePage(string key)
     signal powerRequested(string action)
     signal closePower()
-    signal quickBrightnessSet(int value)
-    signal quickVolumeSet(int value)
-    signal quickModeSelected(int mode)
+    signal levelAppended(real v)
+    signal markConfirmed()
 
-    property alias clockText: home.clockText
-    property alias modeText: home.modeText
-    property alias durationText: home.durationText
-    property alias dbText: home.dbText
-    property alias level: home.level
-    property alias angle: home.angle
-    property alias recordState: home.recordState
-    property alias directionAvailable: home.directionAvailable
-    property alias halfRadar: home.halfRadar
-    property alias idleSamplesAvailable: home.idleSamplesAvailable
-    property alias statusComponent: home.statusComponent
+    property string clockText: ""
+    property string modeText: ""
+    property string durationText: "00:00:00"
+    property string dbText: "— dB"
+    property real level: 0
+    property real angle: 0
+    property int recordState: 2
+    property bool directionAvailable: false
+    property bool halfRadar: false
+    property bool idleSamplesAvailable: false
+    property Component statusComponent
 
     property string transcriptText: ""
     property string transcriptStatus: ""
-    property int quickBrightness: 70
-    property int quickVolume: 60
-    property int quickMode: 0
-    property bool quickBusy: false
 
     // Single data-driven menu source: automatically chunked into 2x2 pages (max 4 items/page).
     // Adding a 9th+ item automatically appends a new desktop page and bottom dot.
@@ -59,17 +54,12 @@ Item {
     // Dynamic ring order: 0=Transcription, 1=Recording Home (default), 2..N-1=Menu Pages
     property int totalPages: 2 + menuPages.length
     property int page: 1
-    // Alias kept for backwards compatibility with any caller reading desktop.menuPage
     property int menuPage: page >= 2 ? (page - 2) : 0
+    property bool _syncingPage: false
 
     property string subpage: ""
     property bool powerVisible: false
-    property bool quickVisible: false
     property string selectedPower: ""
-
-    property real dragOffset: 0
-    property real snapOffset: 0
-    property bool moving: false
 
     function wrapIndex(i) {
         var n = root.totalPages
@@ -77,79 +67,29 @@ Item {
         return ((i % n) + n) % n
     }
 
-    function circularDelta(idx, cur, total) {
-        if (total <= 1) return 0
-        var d = idx - cur
-        if (d > total / 2) d -= total
-        if (d < -total / 2) d += total
-        return d
-    }
-
-    function stepPage(delta, currentDrag) {
-        if (root.totalPages <= 1 || delta === 0) {
-            cancelSnap()
+    onPageChanged: {
+        if (_syncingPage) return
+        var wrapped = wrapIndex(page)
+        if (wrapped !== page) {
+            page = wrapped
             return
         }
-        var next = wrapIndex(root.page + delta)
-        snapAnim.stop()
-        root.moving = false
-        // Continue smoothly from the finger's exact offset across the wrap boundary
-        root.snapOffset = currentDrag + (delta > 0 ? root.width : -root.width)
-        root.dragOffset = 0
-        root.page = next
-        snapAnim.from = root.snapOffset
-        snapAnim.to = 0
-        snapAnim.start()
-    }
-
-    function cancelSnap() {
-        snapAnim.stop()
-        root.moving = false
-        root.snapOffset = root.dragOffset
-        root.dragOffset = 0
-        if (root.snapOffset !== 0) {
-            snapAnim.from = root.snapOffset
-            snapAnim.to = 0
-            snapAnim.start()
+        if (pager.currentIndex !== wrapped) {
+            _syncingPage = true
+            pager.positionViewAtIndex(wrapped, PathView.Center)
+            pager.currentIndex = wrapped
+            _syncingPage = false
         }
     }
 
-    function beginDrag() {
-        snapAnim.stop()
-        root.snapOffset = 0
-        root.dragOffset = 0
-        root.moving = true
+    onTotalPagesChanged: {
+        if (page >= totalPages) page = wrapIndex(page)
+        pager.positionViewAtIndex(page, PathView.Center)
     }
 
-    function updateDrag(dx) {
-        if (!root.moving) return
-        root.dragOffset = Math.max(-root.width, Math.min(root.width, dx))
-    }
-
-    function endDrag(dx, dy) {
-        var cur = root.dragOffset
-        if (Math.abs(dx) >= 48 && Math.abs(dx) > 1.2 * Math.abs(dy)) {
-            // Natural drag physics: swipe left (dx < 0) advances forward; swipe right (dx > 0) goes back
-            stepPage(dx < 0 ? 1 : -1, cur)
-        } else {
-            cancelSnap()
-        }
-    }
-
-    function pageX(idx) {
-        return circularDelta(idx, root.page, root.totalPages) * root.width + root.dragOffset + root.snapOffset
-    }
-
-    function pageVisible(idx) {
-        var d = Math.abs(circularDelta(idx, root.page, root.totalPages))
-        return d <= 1 || (root.moving && d <= 2)
-    }
-
-    function appendLevel(v) { home.appendLevel(v) }
-    function confirmMark() { home.confirmMark() }
-    function showPower() { quickVisible = false; selectedPower = ""; powerVisible = true }
-    function showQuick() { if (!powerVisible && subpage === "") quickVisible = true }
-    function hideQuick() { quickVisible = false }
+    function appendLevel(v) { root.levelAppended(v) }
+    function confirmMark() { root.markConfirmed() }
+    function showPower() { selectedPower = ""; powerVisible = true }
     function openFunction(key) {
         if (key === "music" || key === "translate" || key === "internal" || key === "recordSettings" || key === "cloud") {
             subpage = key
@@ -160,52 +100,104 @@ Item {
     function dismissPower() { powerVisible = false; selectedPower = ""; closePower() }
     function back() {
         if (powerVisible) dismissPower()
-        else if (quickVisible) quickVisible = false
         else if (subpage !== "") subpage = ""
         else page = 1
     }
     function futureName(k) { return k === "music" ? "音乐播放" : k === "translate" ? "翻译" : "内录" }
     function futureColor(k) { return k === "music" ? "#FF2D55" : k === "translate" ? "#00C7BE" : "#FF5A36" }
 
-    onTotalPagesChanged: {
-        if (page >= totalPages) page = wrapIndex(page)
-    }
-
-    NumberAnimation {
-        id: snapAnim
-        target: root
-        property: "snapOffset"
-        duration: 180
-        easing.type: Easing.OutCubic
-    }
-
     Rectangle {
         anchors.fill: parent
         color: "#000000"
     }
 
-    // Unified dynamic N-page 360-degree circular desktop
-    Item {
-        id: ring
+    // Native Qt Quick PathView: C++ childMouseEventFilter intercepts horizontal drags
+    // even when starting on menu tile MouseAreas or inside the Transcription Flickable.
+    PathView {
+        id: pager
         anchors.fill: parent
+        model: root.totalPages
+        interactive: root.subpage === "" && !root.powerVisible
+        snapMode: PathView.SnapOneItem
+        highlightRangeMode: PathView.StrictlyEnforceRange
+        preferredHighlightBegin: 0.5
+        preferredHighlightEnd: 0.5
+        highlightMoveDuration: 190
+        flickDeceleration: 1200
+        maximumFlickVelocity: 3000
+        dragMargin: root.width
+        cacheItemCount: Math.max(4, root.totalPages)
+        pathItemCount: Math.min(3, root.totalPages)
         clip: true
 
-        // Index 0: Real-time Transcription (minus-one screen to the left of Recording Home)
-        Item {
-            id: transcript
+        path: Path {
+            startX: -root.width
+            startY: root.height * 0.5
+            PathLine {
+                x: root.width * 2
+                y: root.height * 0.5
+            }
+        }
+
+        Component.onCompleted: {
+            root._syncingPage = true
+            pager.currentIndex = root.page
+            pager.positionViewAtIndex(root.page, PathView.Center)
+            root._syncingPage = false
+        }
+
+        onCurrentIndexChanged: {
+            if (!root._syncingPage && currentIndex >= 0 && currentIndex < root.totalPages) {
+                root._syncingPage = true
+                root.page = currentIndex
+                root._syncingPage = false
+            }
+        }
+
+        delegate: Item {
             width: root.width
             height: root.height
-            x: root.pageX(0)
-            visible: root.pageVisible(0)
+            property int pageIdx: index
 
+            Loader {
+                anchors.fill: parent
+                sourceComponent: pageIdx === 0 ? transcriptComp : (pageIdx === 1 ? homeComp : menuComp)
+                onLoaded: {
+                    if (pageIdx >= 2 && item) {
+                        item.items = Qt.binding(function() {
+                            return root.menuPages[pageIdx - 2] || []
+                        })
+                    }
+                }
+            }
+        }
+    }
+
+    // Index 0: Real-time Transcription (vertical scroll preserved; horizontal drags stolen natively by PathView)
+    Component {
+        id: transcriptComp
+        Item {
+            width: root.width
+            height: root.height
             Rectangle { anchors.fill: parent; color: "#000000" }
-            Text { x: 14; y: 39; text: "实时转文字"; font.pixelSize: 25; font.bold: true; color: "white" }
+            Text {
+                x: 14
+                y: 39
+                text: "实时转文字"
+                font.pixelSize: 25
+                font.bold: true
+                color: "white"
+            }
             Flickable {
                 id: scroll
-                x: 14; y: 77; width: 292; height: 191
+                x: 14
+                y: 77
+                width: 292
+                height: 191
                 clip: true
                 contentHeight: transcriptBody.height
                 boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.VerticalFlick
                 property bool follow: true
                 onMovementStarted: follow = false
                 onMovementEnded: if (atYEnd) follow = true
@@ -220,113 +212,61 @@ Item {
                     onHeightChanged: if (scroll.follow) scroll.contentY = Math.max(0, height - scroll.height)
                 }
             }
-            Text { x: 14; y: 274; width: 292; elide: Text.ElideRight; color: "#FF9500"; font.pixelSize: 15; text: root.transcriptStatus }
-
-            // Horizontal swipe zones on Transcription without blocking vertical Flickable scroll
-            MouseArea {
-                x: 0; y: 32; width: 320; height: 44
-                property real sx: 0
-                property real sy: 0
-                property bool horiz: false
-                onPressed: { sx = mouse.x; sy = mouse.y; horiz = false; root.beginDrag() }
-                onPositionChanged: {
-                    if (!pressed) return
-                    var dx = mouse.x - sx, dy = mouse.y - sy
-                    if (!horiz && Math.abs(dx) > 8 && Math.abs(dx) >= Math.abs(dy)) horiz = true
-                    if (horiz) root.updateDrag(dx)
-                }
-                onReleased: { root.endDrag(mouse.x - sx, mouse.y - sy); horiz = false }
-                onCanceled: { root.cancelSnap(); horiz = false }
-            }
-            MouseArea {
-                x: 0; y: 76; width: 22; height: 214
-                property real sx: 0; property real sy: 0
-                onPressed: { sx = mouse.x; sy = mouse.y; root.beginDrag() }
-                onPositionChanged: if (pressed) root.updateDrag(mouse.x - sx)
-                onReleased: root.endDrag(mouse.x - sx, mouse.y - sy)
-                onCanceled: root.cancelSnap()
-            }
-            MouseArea {
-                x: 298; y: 76; width: 22; height: 214
-                property real sx: 0; property real sy: 0
-                onPressed: { sx = mouse.x; sy = mouse.y; root.beginDrag() }
-                onPositionChanged: if (pressed) root.updateDrag(mouse.x - sx)
-                onReleased: root.endDrag(mouse.x - sx, mouse.y - sy)
-                onCanceled: root.cancelSnap()
-            }
-        }
-
-        // Index 1: Recording Home (default boot page; core visuals frozen)
-        Item {
-            id: homeWrap
-            width: root.width
-            height: root.height
-            x: root.pageX(1)
-            visible: root.pageVisible(1)
-
-            RecorderHome {
-                id: home
-                anchors.fill: parent
-            }
-
-            MouseArea {
-                anchors.fill: parent
-                property real sx: 0
-                property real sy: 0
-                property bool horiz: false
-                onPressed: {
-                    var p = mapToItem(root, mouse.x, mouse.y)
-                    sx = p.x
-                    sy = p.y
-                    horiz = false
-                    root.beginDrag()
-                }
-                onPositionChanged: {
-                    if (!pressed) return
-                    var p = mapToItem(root, mouse.x, mouse.y)
-                    var dx = p.x - sx
-                    var dy = p.y - sy
-                    if (!horiz && Math.abs(dx) > 8 && Math.abs(dx) >= Math.abs(dy)) horiz = true
-                    if (horiz) root.updateDrag(dx)
-                }
-                onReleased: {
-                    var p = mapToItem(root, mouse.x, mouse.y)
-                    root.endDrag(p.x - sx, p.y - sy)
-                    horiz = false
-                }
-                onCanceled: {
-                    root.cancelSnap()
-                    horiz = false
-                }
-            }
-        }
-
-        // Indices 2 .. 2 + menuPages.length - 1: Dynamic 2x2 Menu Pages
-        Repeater {
-            model: root.menuPages.length
-            delegate: PagedMenu {
-                width: root.width
-                height: root.height
-                x: root.pageX(2 + index)
-                visible: root.pageVisible(2 + index)
-                items: root.menuPages[index]
-                onOpenFunction: root.openFunction(key)
-                onDragStarted: root.beginDrag()
-                onDragMoved: root.updateDrag(dx)
-                onDragFinished: root.endDrag(dx, dy)
+            Text {
+                x: 14
+                y: 274
+                width: 292
+                elide: Text.ElideRight
+                color: "#FF9500"
+                font.pixelSize: 15
+                text: root.transcriptStatus
             }
         }
     }
 
-    // SINGLE STATIONARY TOP STATUS BAR (never moves during horizontal swipes)
-    Item {
+    // Index 1: Recording Home (header hidden; lifted into single stationary statusBar below)
+    Component {
+        id: homeComp
+        RecorderHome {
+            showHeader: false
+            clockText: root.clockText
+            modeText: root.modeText
+            durationText: root.durationText
+            dbText: root.dbText
+            level: root.level
+            angle: root.angle
+            recordState: root.recordState
+            directionAvailable: root.directionAvailable
+            halfRadar: root.halfRadar
+            idleSamplesAvailable: root.idleSamplesAvailable
+            statusComponent: root.statusComponent
+
+            Connections {
+                target: root
+                onLevelAppended: appendLevel(v)
+                onMarkConfirmed: confirmMark()
+            }
+        }
+    }
+
+    // Indices 2+: Dynamic 2x2 Menu Pages
+    Component {
+        id: menuComp
+        PagedMenu {
+            onOpenFunction: root.openFunction(key)
+        }
+    }
+
+    // SINGLE STATIONARY TOP STATUS BAR (exact lift of RecorderHome header: time + live mode pill + icons)
+    Rectangle {
         id: statusBar
         x: 0
         y: 0
         z: 20
         width: root.width
         height: 32
-        visible: root.subpage === "" && !root.powerVisible && !root.quickVisible
+        color: "#000000"
+        visible: root.subpage === "" && !root.powerVisible
 
         Text {
             id: statusClock
@@ -337,6 +277,27 @@ Item {
             font.pixelSize: 16
             font.bold: true
         }
+        Rectangle {
+            id: modePill
+            x: statusClock.x + statusClock.implicitWidth + 6
+            y: 5
+            height: 24
+            radius: 12
+            color: "#242426"
+            width: Math.max(0, Math.min(modeLabel.implicitWidth + 16, statusIcons.x - x - 6))
+            visible: root.modeText.length > 0 && width > 8
+
+            Text {
+                id: modeLabel
+                anchors.centerIn: parent
+                width: Math.max(0, parent.width - 12)
+                elide: Text.ElideRight
+                text: root.modeText
+                color: "#FF9500"
+                font.pixelSize: 14
+                horizontalAlignment: Text.AlignHCenter
+            }
+        }
         Loader {
             id: statusIcons
             anchors.right: parent.right
@@ -346,55 +307,7 @@ Item {
         }
     }
 
-    // Top-edge pull-down gesture interceptor for custom QuickControls overlay
-    MouseArea {
-        id: topPullArea
-        x: 0
-        y: 0
-        z: 25
-        width: root.width
-        height: 32
-        visible: root.subpage === "" && !root.powerVisible && !root.quickVisible
-        property real sx: 0
-        property real sy: 0
-        property bool horiz: false
-
-        onPressed: {
-            sx = mouse.x
-            sy = mouse.y
-            horiz = false
-        }
-        onPositionChanged: {
-            if (!pressed) return
-            var dx = mouse.x - sx
-            var dy = mouse.y - sy
-            if (!horiz && Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy)) {
-                horiz = true
-                root.beginDrag()
-            }
-            if (horiz) {
-                root.updateDrag(dx)
-            }
-        }
-        onReleased: {
-            var dx = mouse.x - sx
-            var dy = mouse.y - sy
-            if (horiz) {
-                root.endDrag(dx, dy)
-                horiz = false
-            } else if (dy >= 34 && Math.abs(dy) > 1.2 * Math.abs(dx)) {
-                root.showQuick()
-            }
-        }
-        onCanceled: {
-            if (horiz) {
-                root.cancelSnap()
-                horiz = false
-            }
-        }
-    }
-
-    // Mask any legacy per-page dot row so only the stationary dynamic indicator shows
+    // Mask legacy 3-dot row inside frozen RecorderHome so only dynamic pageDots show
     Rectangle {
         x: 0
         y: 298
@@ -402,7 +315,7 @@ Item {
         height: 22
         z: 19
         color: "#000000"
-        visible: root.subpage === "" && !root.powerVisible && !root.quickVisible
+        visible: root.subpage === "" && !root.powerVisible
     }
 
     // SINGLE STATIONARY DYNAMIC BOTTOM PAGE INDICATOR (model: totalPages, never hardcoded)
@@ -412,7 +325,7 @@ Item {
         y: 304
         z: 20
         spacing: root.totalPages > 6 ? 5 : 7
-        visible: root.subpage === "" && !root.powerVisible && !root.quickVisible
+        visible: root.subpage === "" && !root.powerVisible
 
         Repeater {
             id: dotsRepeater
@@ -423,39 +336,6 @@ Item {
                 radius: 3
                 color: index === root.page ? "#FFFFFF" : "#555555"
             }
-        }
-    }
-
-    // Custom 3-column pull-down quick settings overlay
-    QuickControls {
-        id: quickPanel
-        anchors.fill: parent
-        z: 30
-        visible: root.quickVisible
-        brightness: root.quickBrightness
-        volume: root.quickVolume
-        currentMode: root.quickMode
-        busy: root.quickBusy
-        onDismiss: root.hideQuick()
-        onBrightnessChangedByUser: {
-            root.quickBrightness = value
-            root.quickBrightnessSet(value)
-        }
-        onVolumeChangedByUser: {
-            root.quickVolume = value
-            root.quickVolumeSet(value)
-        }
-        onModeSelected: {
-            root.quickMode = mode
-            root.quickModeSelected(mode)
-        }
-        onOpenBrightnessSettings: {
-            root.hideQuick()
-            root.openNativePage("brightness")
-        }
-        onOpenSoundSettings: {
-            root.hideQuick()
-            root.openNativePage("sound")
         }
     }
 
