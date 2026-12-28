@@ -49,7 +49,7 @@ jobs:
           chmod 755 e1-ui2-package/install.sh
           cp device/ui/build_ui.py e1-ui2-package/device/ui/build_ui.py
           cp -R device/ui/patches e1-ui2-package/device/ui/patches
-          for f in build_candidate.py Desktop.qml PagedMenu.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
+          for f in build_candidate.py Desktop.qml PagedMenu.qml QuickControls.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
             cp "device/ui/v2/$f" "e1-ui2-package/device/ui/v2/$f"
           done
           test ! -e e1-ui2-package/device/ui/v2/Honeycomb.qml
