@@ -60,11 +60,21 @@ Item {
     property string subpage: ""
     property bool powerVisible: false
     property string selectedPower: ""
+    property real _dragStartOffset: 0
+    property int _dragStartIndex: 1
 
     function wrapIndex(i) {
         var n = root.totalPages
         if (n <= 0) return 0
         return ((i % n) + n) % n
+    }
+
+    function offsetDelta(startOff, endOff, total) {
+        if (total <= 0) return 0
+        var d = endOff - startOff
+        while (d > total / 2) d -= total
+        while (d < -total / 2) d += total
+        return d
     }
 
     onPageChanged: {
@@ -122,9 +132,9 @@ Item {
         highlightRangeMode: PathView.StrictlyEnforceRange
         preferredHighlightBegin: 0.5
         preferredHighlightEnd: 0.5
-        highlightMoveDuration: 190
-        flickDeceleration: 1200
-        maximumFlickVelocity: 3000
+        highlightMoveDuration: 180
+        flickDeceleration: 900
+        maximumFlickVelocity: 3200
         dragMargin: root.width
         cacheItemCount: Math.max(4, root.totalPages)
         pathItemCount: Math.min(3, root.totalPages)
@@ -144,6 +154,21 @@ Item {
             pager.currentIndex = root.page
             pager.positionViewAtIndex(root.page, PathView.Center)
             root._syncingPage = false
+        }
+
+        onDragStarted: {
+            root._dragStartIndex = pager.currentIndex
+            root._dragStartOffset = pager.offset
+        }
+
+        onDragEnded: {
+            if (root.totalPages <= 1) return
+            var d = root.offsetDelta(root._dragStartOffset, pager.offset, root.totalPages)
+            // Short thumb swipes (>= 20% of screen width = ~64px) commit cleanly without bounce-back
+            if (pager.currentIndex === root._dragStartIndex && Math.abs(d) >= 0.20) {
+                if (d < 0) pager.incrementCurrentIndex()
+                else pager.decrementCurrentIndex()
+            }
         }
 
         onCurrentIndexChanged: {
@@ -196,6 +221,8 @@ Item {
                 height: 191
                 clip: true
                 contentHeight: transcriptBody.height
+                interactive: transcriptBody.height > scroll.height
+                pressDelay: 0
                 boundsBehavior: Flickable.StopAtBounds
                 flickableDirection: Flickable.VerticalFlick
                 property bool follow: true

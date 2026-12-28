@@ -133,6 +133,37 @@ Item {
             mouseRelease(desktop, 110, 160, Qt.LeftButton)
             wait(320)
             compare(desktop.page, 3)
+
+            // Moderate short non-flick drag (~85px over 200ms) must also commit Menu 2 -> Transcription (0)
+            mousePress(desktop, 205, 160, Qt.LeftButton)
+            mouseMove(desktop, 175, 160, 60, Qt.LeftButton)
+            mouseMove(desktop, 145, 160, 70, Qt.LeftButton)
+            mouseMove(desktop, 120, 160, 70, Qt.LeftButton)
+            mouseRelease(desktop, 120, 160, Qt.LeftButton)
+            wait(320)
+            compare(desktop.page, 0)
+        }
+
+        function test_overflowingTranscriptHorizontalExit() {
+            // Force overflowing vertical content so Flickable.interactive === true
+            var lines = []
+            for (var i = 0; i < 20; i++) lines.push("实时转写测试第" + (i + 1) + "行内容")
+            desktop.transcriptText = lines.join("\n")
+            desktop.page = 0
+            wait(80)
+
+            // Horizontal swipe right-to-left starting inside overflowing Flickable -> Home (1)
+            swipe(240, 160, 70, 160)
+            compare(desktop.page, 1)
+
+            // Return to Transcription (0)
+            desktop.page = 0
+            wait(80)
+
+            // Horizontal swipe left-to-right starting inside overflowing Flickable -> Menu Page 2 (3)
+            swipe(70, 160, 240, 160)
+            compare(desktop.page, 3)
+            desktop.transcriptText = ""
         }
 
         function test_dynamicPageCountAndWrapForFutureMenuPage() {

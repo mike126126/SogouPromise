@@ -64,6 +64,7 @@ Item {
                 MouseArea {
                     id: hitArea
                     anchors.fill: parent
+                    preventStealing: false
                     onClicked: root.openFunction(modelData[0])
                 }
             }
