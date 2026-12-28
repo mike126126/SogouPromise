@@ -26,23 +26,25 @@ Item {
     property string selectedPower:""
     property real offset:0
     property bool moving:false
+    property alias menuPage:menu.currentPage
     function appendLevel(v){home.appendLevel(v)}
     function confirmMark(){home.confirmMark()}
     function showPower(){selectedPower="";powerVisible=true}
     function openFunction(key){
-        if(key==="music"||key==="translate"||key==="internal"||key==="about")subpage=key
+        if(key==="music"||key==="translate"||key==="internal"||key==="recordSettings"||key==="cloud")subpage=key
         else openNativePage(key)
     }
     function dismissPower(){powerVisible=false;selectedPower="";closePower()}
     function back(){if(powerVisible)dismissPower();else if(subpage!=="")subpage="";else page=1}
-    function futureName(k){return k==="music"?"音乐播放器":k==="translate"?"翻译机":"内录"}
+    function futureName(k){return k==="music"?"音乐播放":k==="translate"?"翻译":"内录"}
+    function futureColor(k){return k==="music"?"#FF2D55":k==="translate"?"#00C7BE":"#FF5A36"}
     Rectangle{anchors.fill:parent;color:"#000"}
     Item {
         id:strip
         width:root.width*3;height:root.height
         x:-root.page*root.width+root.offset
         Behavior on x {enabled:!root.moving;NumberAnimation{duration:180;easing.type:Easing.OutCubic}}
-        Honeycomb{id:menu;x:0;width:root.width;height:root.height;onReturnHome:root.page=1;onOpenFunction:root.openFunction(key)}
+        PagedMenu{id:menu;x:0;width:root.width;height:root.height;clockText:root.clockText;statusComponent:root.statusComponent;onReturnHome:root.page=1;onOpenFunction:root.openFunction(key)}
         RecorderHome{id:home;x:root.width;width:root.width;height:root.height}
         MouseArea{
             x:root.width;width:root.width;height:root.height
@@ -86,25 +88,42 @@ Item {
     }
     Rectangle {
         anchors.fill:parent;color:"#000";visible:root.subpage!==""
-        MouseArea{anchors.fill:parent}
+        MouseArea{
+            anchors.fill:parent
+            property real sx:0;property real sy:0
+            onPressed:{sx=mouse.x;sy=mouse.y}
+            onReleased:if(sx<=28&&mouse.x-sx>=44&&Math.abs(mouse.x-sx)>1.3*Math.abs(mouse.y-sy))root.subpage=""
+        }
         Text{x:16;y:9;text:"‹";font.pixelSize:32;color:"#FF9500";MouseArea{anchors.fill:parent;anchors.margins:-8;onClicked:root.subpage=""}}
         Item {
-            anchors.fill:parent;visible:root.subpage==="about"
-            Text{x:16;y:49;text:"关于";font.pixelSize:32;font.bold:true;color:"white"}
+            anchors.fill:parent;visible:root.subpage==="recordSettings"
+            Text{x:40;y:12;text:"录音设置";font.pixelSize:26;font.bold:true;color:"white"}
             Repeater{
-                model:[["关于本机","aboutDevice"],["关于我们","aboutProject"]]
-                delegate:Rectangle{x:12;y:104+index*84;width:296;height:70;radius:22;color:"#1C1C1E"
-                    Text{x:20;anchors.verticalCenter:parent.verticalCenter;text:modelData[0];color:"white";font.pixelSize:24}
-                    Text{anchors.right:parent.right;anchors.rightMargin:17;anchors.verticalCenter:parent.verticalCenter;text:"›";font.pixelSize:28;color:"#888"}
+                model:[["录音模式","mode"],["降噪方式","noise"],["其他录音设置","recordSettings"]]
+                delegate:Rectangle{x:14;y:64+index*78;width:292;height:64;radius:18;color:"#1C1C1E"
+                    Text{x:20;anchors.verticalCenter:parent.verticalCenter;text:modelData[0];color:"white";font.pixelSize:22}
+                    Text{anchors.right:parent.right;anchors.rightMargin:18;anchors.verticalCenter:parent.verticalCenter;text:"›";font.pixelSize:26;color:"#888"}
+                    MouseArea{anchors.fill:parent;onClicked:root.openNativePage(modelData[1])}
+                }
+            }
+        }
+        Item {
+            anchors.fill:parent;visible:root.subpage==="cloud"
+            Text{x:40;y:12;text:"云同步";font.pixelSize:26;font.bold:true;color:"white"}
+            Repeater{
+                model:[["同步状态","sync"],["绑定 APP","binding"],["上传队列","queue"]]
+                delegate:Rectangle{x:14;y:64+index*78;width:292;height:64;radius:18;color:"#1C1C1E"
+                    Text{x:20;anchors.verticalCenter:parent.verticalCenter;text:modelData[0];color:"white";font.pixelSize:22}
+                    Text{anchors.right:parent.right;anchors.rightMargin:18;anchors.verticalCenter:parent.verticalCenter;text:"›";font.pixelSize:26;color:"#888"}
                     MouseArea{anchors.fill:parent;onClicked:root.openNativePage(modelData[1])}
                 }
             }
         }
         Item{
-            anchors.fill:parent;visible:root.subpage!==""&&root.subpage!=="about"
-            Rectangle{anchors.horizontalCenter:parent.horizontalCenter;y:65;width:84;height:84;radius:42;color:root.subpage==="music"?"#FA2D55":root.subpage==="translate"?"#0A84FF":"#FF9500";MenuGlyph{anchors.centerIn:parent;width:52;height:52;kind:root.subpage}}
-            Text{anchors.horizontalCenter:parent.horizontalCenter;y:173;text:root.futureName(root.subpage);font.pixelSize:27;font.bold:true;color:"white"}
-            Text{anchors.horizontalCenter:parent.horizontalCenter;y:226;text:"正在研发中，\n敬请期待……";font.pixelSize:20;color:"#A1A1A6";horizontalAlignment:Text.AlignHCenter}
+            anchors.fill:parent;visible:root.subpage==="music"||root.subpage==="translate"||root.subpage==="internal"
+            Rectangle{anchors.horizontalCenter:parent.horizontalCenter;y:68;width:88;height:88;radius:20;color:root.futureColor(root.subpage);MenuGlyph{anchors.centerIn:parent;width:58;height:58;kind:root.subpage;accentColor:root.futureColor(root.subpage)}}
+            Text{anchors.horizontalCenter:parent.horizontalCenter;y:178;text:root.futureName(root.subpage);font.pixelSize:26;font.bold:true;color:"white"}
+            Text{anchors.horizontalCenter:parent.horizontalCenter;y:226;text:"正在研发中，敬请期待";font.pixelSize:19;color:"#A1A1A6";horizontalAlignment:Text.AlignHCenter}
         }
     }
     Rectangle {

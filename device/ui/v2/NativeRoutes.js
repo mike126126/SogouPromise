@@ -7,6 +7,7 @@ var cloudModes = {files:2,binding:0,sync:1,queue:9,history:5,server:13}
 var nativePages = {
     memo:"function_views/model_pages/MemoPage.qml",
     recordSettings:"setting_pages/RecordSettingPage.qml",
+    sysSettings:"main_views/drawer_pages/SysSettingPage.qml",
     wifi:"setting_pages/WifiPage.qml",
     bluetooth:"setting_pages/BtSettingPage.qml",
     general:"setting_pages/GeneralSettingPage.qml",
