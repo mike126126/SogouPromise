@@ -40,6 +40,34 @@ jobs:
         run: |
           python3 -B device/installer/host_test.py
           python3 -B device/installer/maintenance_test.py
+      - name: Package ready-to-install E1 UI v2 upgrade bundle
+        run: |
+          set -euo pipefail
+          rm -rf e1-ui2-package
+          mkdir -p e1-ui2-package/device/ui/v2
+          cp device/ui/v2/install.sh e1-ui2-package/install.sh
+          chmod 755 e1-ui2-package/install.sh
+          cp device/ui/build_ui.py e1-ui2-package/device/ui/build_ui.py
+          cp -R device/ui/patches e1-ui2-package/device/ui/patches
+          for f in build_candidate.py Desktop.qml PagedMenu.qml MenuGlyph.qml RecordingWave.qml RecorderHome.qml NativeRoutes.js V2Host.qml V2Power.qml; do
+            cp "device/ui/v2/$f" "e1-ui2-package/device/ui/v2/$f"
+          done
+          test ! -e e1-ui2-package/device/ui/v2/Honeycomb.qml
+          printf '%s\n' "$GITHUB_SHA" > e1-ui2-package/SOURCE_COMMIT
+          /bin/bash -n e1-ui2-package/install.sh
+          python3 -m py_compile e1-ui2-package/device/ui/build_ui.py e1-ui2-package/device/ui/v2/build_candidate.py
+          (
+            cd e1-ui2-package
+            find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+      - name: Upload E1 UI v2 upgrade package
+        uses: actions/upload-artifact@v4
+        with:
+          name: SogouPromise-E1-UI2-2x2Menu
+          path: e1-ui2-package/
+          if-no-files-found: error
+          retention-days: 14
       - name: Package component-only migration candidate
         run: |
           mkdir -p e1-migration-output
